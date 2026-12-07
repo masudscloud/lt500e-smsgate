@@ -28,6 +28,7 @@ return view.extend({
 			[ _('Service'), d?.started ? _('running since %s').format(sg.fmtDay(d.started) + ' ' + sg.fmtTime(d.started)) : _('not running'), d?.started ? 'ok' : 'err' ],
 			[ _('Version'), d?.version ?? '-' ],
 			[ _('Last inbox check'), sg.ago(d?.last_poll) ],
+			[ _('Instant SMS detection'), d?.urc_device ? _('listening on %s').format(d.urc_device) : _('off'), d?.urc_device ? 'ok' : null ],
 			[ _('Messages on the SIM'), d?.on_modem ?? '-' ]
 		];
 		if (d?.modem_error && (d.modem_error_at ?? 0) > (d.modem_ok_at ?? 0))

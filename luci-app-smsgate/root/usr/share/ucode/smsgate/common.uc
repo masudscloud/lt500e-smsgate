@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { sha256 } from 'digest';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 
 /* paths can be overridden from the environment for testing */
 const RUN_DIR = getenv('SMSGATE_RUN') ?? '/tmp/smsgate';
@@ -193,7 +193,9 @@ export function config() {
 		enabled: bool(m.enabled, true),
 		device: m.device ?? '/dev/ttyUSB1',
 		storage: m.storage ?? '',
-		poll_interval: max(1, int_or(m.poll_interval, 5)),
+		poll_interval: max(1, int_or(m.poll_interval, 30)),
+		instant_sms: bool(m.instant_sms, true),
+		urc_device: m.urc_device || '/dev/ttyUSB2',
 		ussd_raw: bool(m.ussd_raw, true),
 		partial_wait: int_or(m.partial_wait, 300),
 		history_size: int_or(m.history_size, 500),
@@ -484,9 +486,76 @@ function ussd_error(r) {
 	return raw;
 }
 
+/*
+ * Instant mode: the modem sends its unsolicited messages (+CMTI for new SMS,
+ * +CUSD for USSD replies) to a second port where "smsgated urc" listens.
+ */
+export function urc_active() {
+	let pid = trim(fs.readfile(RUN_DIR + '/urc.pid') ?? '');
+	return pid != '' && fs.stat(`/proc/${pid}`) != null;
+}
+
+/* "+CUSD: 1,\"text\",15" (text may span lines) -> { status, text, dcs } */
+export function parse_cusd(s) {
+	let m = match(s, /^\+CUSD: *([0-9]+)(,"(.*)"(, *([0-9]+))?)?/s);
+	if (!m)
+		return null;
+	let text = m[3] ?? '', dcs = (m[5] != null) ? int(m[5]) : 15;
+	/* UCS2 replies arrive as hex: decode UTF-16BE to UTF-8 */
+	if ((dcs == 72 || (dcs & 0x0c) == 0x08) && match(text, /^([0-9A-Fa-f]{4})+$/)) {
+		let out = '';
+		for (let i = 0; i < length(text); i += 4) {
+			let cp = hex(substr(text, i, 4));
+			if (cp >= 0xd800 && cp <= 0xdbff && i + 8 <= length(text)) {
+				let lo = hex(substr(text, i + 4, 4));
+				if (lo >= 0xdc00 && lo <= 0xdfff) {
+					cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+					i += 4;
+				}
+			}
+			out += uchr(cp);
+		}
+		text = out;
+	}
+	return { status: int(m[1]), text: replace(text, /\r/g, ''), dcs };
+}
+
+function ussd_via_urc(C, code) {
+	let f = RUN_DIR + '/cusd.json';
+	fs.unlink(f);
+	let r = at(C, sprintf('AT+CUSD=1,"%s",15', code), 10);
+	let err = filter(r.lines, (l) => match(l, /ERROR/));
+	if (!r.ok || length(err))
+		return { ok: false, status: 0, text: '', error: `the modem rejected the request (${join(' ', err) || r.err || 'no reply'})` };
+	for (let t0 = time(); time() - t0 < 30; ) {
+		let got = read_json(f, null);
+		if (got) {
+			fs.unlink(f);
+			let ok = got.text != '';
+			return {
+				ok, status: got.status, text: got.text,
+				error: ok ? null : (got.status == 2
+					? 'the network ended the session without a reply (USSD may not be available on this network over 4G)'
+					: `the network answered with status ${got.status} and no text`)
+			};
+		}
+		sleep(200);
+	}
+	return { ok: false, status: 0, text: '', error: 'no answer from the network (timed out)' };
+}
+
 export function ussd(C, code, source) {
 	if (!valid_ussd(code))
 		return { ok: false, error: 'invalid USSD code' };
+
+	if (urc_active()) {
+		let res = ussd_via_urc(C, code);
+		hist_add(C, {
+			type: 'ussd', peer: code, text: res.text, status: res.ok ? `cusd${res.status}` : 'failed',
+			error: res.error, source: source ?? 'ui'
+		});
+		return res;
+	}
 
 	let r = modem(C, sprintf('-D %s -t 25 ussd %s', C.ussd_raw ? '-R' : '', shq(code)), 35);
 	let st = 0, text = [];

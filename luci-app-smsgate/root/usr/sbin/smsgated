@@ -5,6 +5,7 @@
 //
 //   smsgated main       watch the modem, forward SMS
 //   smsgated jobs       fetch and run jobs from the server (pull mode)
+//   smsgated urc        listen for new-SMS and USSD notices from the modem
 //   smsgated telegram   Telegram bot (long polling)
 //   smsgated once       run one inbox pass and exit (for testing)
 
@@ -17,6 +18,7 @@ import * as tg from 'smsgate.telegram';
 import { cursor } from 'uci';
 
 const STATE = () => sg.PERSIST + '/state.json';
+const KICK = sg.RUN + '/kick';
 
 function load_state() {
 	let st = sg.read_json(STATE(), null);
@@ -252,6 +254,11 @@ function jobs_loop() {
 function main_loop(once) {
 	sg.ensure_dirs();
 	sg.status_set({ started: time(), version: sg.VERSION });
+	/* instant detection off: give the modem's notices back to the AT port */
+	if (!once && !sg.config().instant_sms) {
+		set_urc_port(sg.config(), 'usbat');
+		sg.status_set({ urc_device: null });
+	}
 	sg.event('service', `SMS gateway ${sg.VERSION} started`);
 
 	let st = load_state(), last_err = null;
@@ -277,7 +284,80 @@ function main_loop(once) {
 
 		if (once)
 			break;
-		sleep((C.enabled ? C.poll_interval : 30) * 1000);
+
+		/* sleep until the next check, or until "smsgated urc" reports a new SMS */
+		let until = time() + (C.enabled ? C.poll_interval : 30);
+		while (time() < until) {
+			if (fs.stat(KICK)) {
+				fs.unlink(KICK);
+				break;
+			}
+			sleep(200);
+		}
+	}
+}
+
+/*
+ * Instant SMS detection: route the modem's unsolicited messages to a port of
+ * their own (on the EC200A "usbmodem" = /dev/ttyUSB2) and listen there.
+ * +CMTI wakes the main loop at once, +CUSD carries USSD replies.
+ */
+function set_urc_port(C, port) {
+	let r = sg.at(C, sprintf('AT+QURCCFG="urcport","%s"', port));
+	return r.ok && !length(filter(r.lines, (l) => match(l, /ERROR/)));
+}
+
+function urc_loop() {
+	sg.ensure_dirs();
+	let C = sg.config();
+	fs.writefile(sg.RUN + '/urc.pid', fs.readlink('/proc/self') ?? '');
+	if (!set_urc_port(C, 'usbmodem'))
+		sg.event('error', 'The modem did not accept moving notices to the second port; instant SMS detection may not work');
+	sg.at(C, 'AT+CNMI=2,1,0,0,0');
+	sg.event('service', `Instant SMS detection listening on ${C.urc_device}`);
+	sg.status_set({ urc_device: C.urc_device, urc_started: time() });
+
+	let warned = false;
+	while (true) {
+		/* read-write so a FIFO (tests) never reports end-of-file; termios set while open */
+		let f = fs.open(C.urc_device, 'r+');
+		if (f)
+			system(sprintf('stty -F %s raw -echo 2>/dev/null', sg.shq(C.urc_device)));
+		if (!f) {
+			if (!warned)
+				sg.event('error', `Cannot open ${C.urc_device} for SMS notices`);
+			warned = true;
+			sleep(5000);
+			continue;
+		}
+		warned = false;
+		let cusd = null;
+		let line;
+		while ((line = f.read('line')) != null && line != '') {
+			line = rtrim(line, '\r\n');
+			if (cusd != null) {
+				/* a USSD text with line breaks continues until its closing quote */
+				cusd += '\n' + line;
+			}
+			else if (match(line, /^\+CMTI:/)) {
+				fs.writefile(KICK, `${time()}`);
+				continue;
+			}
+			else if (match(line, /^\+CUSD:/))
+				cusd = line;
+			else
+				continue;
+
+			let quotes = length(split(cusd, '"')) - 1;
+			if (quotes == 1)
+				continue;
+			let p = sg.parse_cusd(cusd);
+			cusd = null;
+			if (p)
+				sg.write_json(sg.RUN + '/cusd.json', { ...p, ts: time() });
+		}
+		f.close();
+		sleep(1000);
 	}
 }
 
@@ -449,6 +529,9 @@ case 'sync':
 	break;
 case 'telegram':
 	telegram_loop();
+	break;
+case 'urc':
+	urc_loop();
 	break;
 case 'jobs':
 	jobs_loop();

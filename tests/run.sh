@@ -122,6 +122,32 @@ check "listed senders were not sent to Telegram" "! grep -q 'Hello from Dhaka' $
 LEFT=$(modem "print(','.join(sorted(m['sender'] for m in d['sms'])))")
 check "delivered messages deleted, keep-rule and partial stay" '[ "$LEFT" = "+8801911000003,bKash" ]'
 
+echo "7. instant SMS detection and USSD replies on the notice port"
+reset_env
+mkfifo $T/urc
+export MOCK_URC=$T/urc
+py "
+import json; p='$T/uci.json'; d=json.load(open(p)); m=d['smsgate']['main']
+m.update(urc_device='$T/urc', poll_interval='30', instant_sms='1')
+json.dump(d, open(p, 'w'))"
+$UCODE $ROOT/usr/sbin/smsgated urc >$T/urc.log 2>&1 & UP=$!
+$UCODE $ROOT/usr/sbin/smsgated main >$T/main.log 2>&1 & MP=$!
+sleep 3
+check "modem notices moved to the second port" "modem \"print(d.get('urcport'))\" | grep -q usbmodem"
+modem "d['sms'].append({'index':9,'sender':'+8801555000009','timestamp':'2026-12-07T11:00:00Z','content':'instant hello'}); json.dump(d, open('$T/modem.json','w'))"
+T0=$(date +%s%N)
+printf '+CMTI: "ME",9\r\n' > $T/urc
+for i in $(seq 1 30); do grep -q 'instant hello' $T/run/history.json 2>/dev/null && break; sleep 0.1; done
+MS=$(( ($(date +%s%N) - T0) / 1000000 ))
+check "new SMS picked up right after +CMTI (${MS} ms, check interval 30 s)" "grep -q 'instant hello' $T/run/history.json && [ $MS -lt 2000 ]"
+U() { $UCODE $ROOT/usr/sbin/smsgated rpc ussd "{\"code\":\"$1\"}"; }
+check "USSD reply read from the notice port" "U '*566#' | grep -q '12.00 Tk'"
+check "multi-line USSD menu keeps its lines and session" "U '*121#' | grep -q '\"status\": 1' && U '*121#' | grep -q 'Packs'"
+check "UCS2 USSD reply decoded" "U '*123#' | grep -q 'টাকা'"
+check "USSD closed without text reported" "U '*000#' | grep -q 'without a reply'"
+kill $UP $MP 2>/dev/null; wait $UP $MP 2>/dev/null
+unset MOCK_URC
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ $FAIL = 0 ]

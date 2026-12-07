@@ -109,10 +109,15 @@ return view.extend({
 		o.default = '/dev/ttyUSB1';
 		o.rmempty = false;
 
-		o = s.taboption('general', form.Value, 'poll_interval', _('Check for new SMS every'),
-			_('seconds (1 or more). New messages are forwarded as soon as they are found. Checking the SIM happens inside the router and uses no internet data.'));
+		o = s.taboption('general', form.Flag, 'instant_sms', _('Instant SMS detection'),
+			_('The modem tells the router the moment an SMS arrives, and it is forwarded right away. Without this the router only finds new messages at the regular check below.'));
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('general', form.Value, 'poll_interval', _('Also check the SIM every'),
+			_('seconds (1 or more). With instant detection this is only a safety net, 30 is plenty; without it, new SMS wait up to this long. Checking happens inside the router and uses no internet data.'));
 		o.datatype = 'range(1,3600)';
-		o.placeholder = '5';
+		o.placeholder = '30';
 
 		o = s.taboption('general', form.Flag, 'history_persist', _('Keep history after reboot'),
 			_('Stores sent messages and USSD history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
@@ -321,6 +326,11 @@ return view.extend({
 		o.value('SM', _('SIM card (SM)'));
 		o.value('ME', _('Modem memory (ME)'));
 		o.value('MT', _('Both (MT)'));
+
+		o = s.taboption('advanced', form.Value, 'urc_device', _('Notice port'),
+			_('Port where the modem reports new SMS and USSD replies when instant detection is on. On the EC200A this is /dev/ttyUSB2.'));
+		[ '/dev/ttyUSB0', '/dev/ttyUSB2', '/dev/ttyUSB3' ].forEach(d => o.value(d));
+		o.placeholder = '/dev/ttyUSB2';
 
 		o = s.taboption('advanced', form.Value, 'partial_wait', _('Wait for missing parts'),
 			_('seconds. Long messages arrive in parts; incomplete ones are forwarded anyway after this time.'));
