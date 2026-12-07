@@ -3,7 +3,8 @@
 // Copyright (C) 2026 Masud Rana
 // SPDX-License-Identifier: GPL-2.0-only
 //
-//   smsgated main       watch the modem, forward SMS, run server jobs
+//   smsgated main       watch the modem, forward SMS
+//   smsgated jobs       fetch and run jobs from the server (pull mode)
 //   smsgated telegram   Telegram bot (long polling)
 //   smsgated once       run one inbox pass and exit (for testing)
 
@@ -170,14 +171,14 @@ function process_inbox(C, st) {
 
 let cached_status = null, cached_at = 0;
 
-function pull_jobs(C) {
+function pull_jobs(C, wait) {
 	if (!cached_status || time() - cached_at > 120) {
 		try { cached_status = sg.modem_status(C); } catch (e) { cached_status = { ok: false }; }
 		cached_at = time();
 	}
-	let r = srv.poll(C, cached_status);
+	let r = srv.poll(C, cached_status, wait);
 	if (!r.ok)
-		return;
+		return { ok: false, jobs: 0 };
 	let results = [];
 	for (let job in r.jobs) {
 		let res = srv.run_job(C, job);
@@ -186,6 +187,39 @@ function pull_jobs(C) {
 	}
 	if (length(results))
 		srv.results(C, results);
+	return { ok: true, jobs: length(results) };
+}
+
+/*
+ * Separate process ("smsgated jobs"): with instant delivery the server keeps
+ * each poll open for up to 25 s and answers as soon as a job is queued, so
+ * jobs start within about a second while the router makes only a few
+ * requests per minute. Otherwise it polls every pull_interval seconds.
+ */
+function jobs_loop() {
+	sg.ensure_dirs();
+	let fails = 0;
+	while (true) {
+		let C = sg.config();
+		if (!C.enabled || !C.server.enabled || C.server.mode == 'push') {
+			sleep(15000);
+			continue;
+		}
+		let t0 = time();
+		let r;
+		try { r = pull_jobs(C, C.server.instant ? 25 : 0); }
+		catch (e) { r = { ok: false }; sg.event('error', `Job polling: ${e}`); }
+
+		if (!r.ok) {
+			fails++;
+			sleep(min(C.server.pull_interval * fails, 300) * 1000);
+			continue;
+		}
+		fails = 0;
+		/* a server without long-poll support answers at once: fall back to the interval */
+		if (!C.server.instant || (r.jobs == 0 && time() - t0 < 3))
+			sleep(C.server.pull_interval * 1000);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -197,7 +231,7 @@ function main_loop(once) {
 	sg.status_set({ started: time(), version: sg.VERSION });
 	sg.event('service', `SMS gateway ${sg.VERSION} started`);
 
-	let st = load_state(), last_pull = 0, last_err = null;
+	let st = load_state(), last_err = null;
 
 	while (true) {
 		let C = sg.config();
@@ -205,11 +239,9 @@ function main_loop(once) {
 		if (C.enabled) {
 			try {
 				process_inbox(C, st);
-				if (C.server.enabled && C.server.mode != 'push' &&
-				    time() - last_pull >= C.server.pull_interval) {
-					last_pull = time();
-					pull_jobs(C);
-				}
+				/* the "jobs" process polls the server; a one-shot run does it inline */
+				if (once && C.server.enabled && C.server.mode != 'push')
+					pull_jobs(C, 0);
 				last_err = null;
 			}
 			catch (e) {
@@ -394,6 +426,9 @@ case 'sync':
 	break;
 case 'telegram':
 	telegram_loop();
+	break;
+case 'jobs':
+	jobs_loop();
 	break;
 case 'once':
 	main_loop(true);

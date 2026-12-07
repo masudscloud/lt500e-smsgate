@@ -174,12 +174,20 @@ return view.extend({
 		o.value('both', _('Both'));
 		o.default = 'pull';
 
+		o = s.taboption('server', form.Flag, 'instant', _('Instant job delivery'),
+			_('The router keeps one request open and the server answers the moment a job is queued, so SMS and USSD jobs start within about a second. This needs only a few requests per minute. Turn off to check at a fixed interval instead.'));
+		o.ucisection = 'server';
+		o.default = '1';
+		o.rmempty = false;
+		o.depends({ mode: 'pull' });
+		o.depends({ mode: 'both' });
+
 		o = s.taboption('server', form.Value, 'pull_interval', _('Check for jobs every'), _('seconds. Lower is faster but uses more data.'));
 		o.ucisection = 'server';
 		o.datatype = 'range(5,3600)';
 		o.placeholder = '20';
-		o.depends({ mode: 'pull' });
-		o.depends({ mode: 'both' });
+		o.depends({ mode: 'pull', instant: '0' });
+		o.depends({ mode: 'both', instant: '0' });
 
 		o = s.taboption('server', form.Value, 'push_port', _('Push API port'),
 			_('Opened on the WAN firewall automatically. Your server calls <code>http://PUBLIC-IP:PORT/cgi-bin/api</code>.'));

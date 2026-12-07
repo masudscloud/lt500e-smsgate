@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { sha256 } from 'digest';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 /* paths can be overridden from the environment for testing */
 const RUN_DIR = getenv('SMSGATE_RUN') ?? '/tmp/smsgate';
@@ -188,6 +188,7 @@ export function config() {
 			device_id: s.device_id ?? '',
 			secret: s.secret ?? '',
 			mode: s.mode ?? 'pull',
+			instant: bool(s.instant, true),
 			pull_interval: max(5, int_or(s.pull_interval, 20)),
 			delete_on_ok: bool(s.delete_on_ok, true),
 			push_port: int_or(s.push_port, 8765),

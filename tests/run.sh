@@ -19,7 +19,7 @@ trap cleanup EXIT
 
 reset_env
 mkdir -p $T
-SMSGATE_CONFIG=$TESTS/server_config.php php -S 127.0.0.1:8099 -t ../server >$T/php.log 2>&1 & PIDS+=($!)
+PHP_CLI_SERVER_WORKERS=4 SMSGATE_CONFIG=$TESTS/server_config.php php -S 127.0.0.1:8099 -t ../server >$T/php.log 2>&1 & PIDS+=($!)
 php -S 127.0.0.1:8098 tgmock/router.php >$T/tg-php.log 2>&1 & PIDS+=($!)
 sleep 1
 
@@ -50,6 +50,16 @@ $UCODE $ROOT/usr/sbin/smsgated once
 check "SMS job done" '[ "$(job 1 status)" = done ]'
 check "USSD job done with the network reply" "job 2 result | grep -q '99.50'"
 check "modem sent the API SMS" "modem \"print(d['sent'][-1]['to'])\" | grep -q '+8801700000009'"
+
+echo "2b. instant delivery (long polling)"
+$UCODE $ROOT/usr/sbin/smsgated jobs >$T/jobs.log 2>&1 & JP=$!
+sleep 3
+T0=$(date +%s%N)
+JID=$(api -d action=send --data-urlencode "to=+8801700000042" -d text=instant $B/api.php | py "import sys,json;print(json.load(sys.stdin)['job']['id'])")
+for i in $(seq 1 40); do [ "$(job $JID status)" = done ] && break; sleep 0.1; done
+MS=$(( ($(date +%s%N) - T0) / 1000000 ))
+kill $JP 2>/dev/null; wait $JP 2>/dev/null
+check "job delivered within 2 s while the router waits (${MS} ms)" '[ "$(job $JID status)" = done ] && [ $MS -lt 2000 ]'
 
 echo "3. input validation"
 check "invalid number rejected" "api -d action=send -d to=abc -d text=x $B/api.php | grep -q 'invalid phone number'"

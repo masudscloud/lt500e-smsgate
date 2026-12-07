@@ -67,7 +67,7 @@ function router_api(): void
 		json_out(200, ['ok' => true, 'stored' => router_inbound($dev, $req['messages'] ?? [])]);
 
 	case 'poll':
-		json_out(200, ['ok' => true, 'jobs' => router_poll($dev, $req['status'] ?? null)]);
+		json_out(200, ['ok' => true, 'jobs' => router_poll($dev, $req['status'] ?? null, (int)($req['wait'] ?? 0))]);
 
 	case 'result':
 		foreach (($req['results'] ?? []) as $r) {
@@ -122,8 +122,18 @@ function router_inbound(array $dev, array $messages): array
 	return $stored;
 }
 
-function router_poll(array $dev, $status): array
+/*
+ * Hand queued jobs to the router. With $wait > 0 (long polling) the request
+ * stays open until a job is queued or the wait runs out, so jobs reach the
+ * router within about half a second without it polling every second.
+ */
+function router_poll(array $dev, $status, int $wait = 0): array
 {
+	$wait = max(0, min(25, $wait));
+	if ($wait > 0) {
+		@set_time_limit($wait + 20);
+		ignore_user_abort(false);
+	}
 	$pdo = db();
 	if (is_array($status))
 		$pdo->prepare('UPDATE sg_devices SET status_json = ? WHERE id = ?')
@@ -136,10 +146,17 @@ function router_poll(array $dev, $status): array
 		->execute([$dev['id'], $retry]);
 
 	$st = $pdo->prepare("SELECT * FROM sg_jobs WHERE device_id = ? AND status = 'queued' ORDER BY id LIMIT 10");
-	$st->execute([$dev['id']]);
+	$deadline = microtime(true) + $wait;
+	while (true) {
+		$st->execute([$dev['id']]);
+		$rows = $st->fetchAll();
+		if ($rows || microtime(true) >= $deadline || connection_aborted())
+			break;
+		usleep(400000);
+	}
 	$jobs = [];
 	$mark = $pdo->prepare("UPDATE sg_jobs SET status = 'sent_to_device', picked_at = ? WHERE id = ?");
-	foreach ($st->fetchAll() as $j) {
+	foreach ($rows as $j) {
 		$mark->execute([now_utc(), $j['id']]);
 		$jobs[] = job_wire($j);
 	}

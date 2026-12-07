@@ -22,7 +22,7 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 **Server sync**
 - Every received SMS goes to your server. Once the server confirms it is stored, the router deletes it from the SIM.
 - Your server or app can send SMS and dial USSD (and get the reply) through the router.
-- Jobs reach the router in one of two ways. In **pull** mode the router checks the server every few seconds, which works behind carrier NAT. In **push** mode the server calls the router directly, which needs a public IP. **Both** uses push and falls back to pull.
+- Jobs reach the router in one of two ways. In **pull** mode the router keeps one request open to the server (long polling), so a queued job starts within about a second while the router makes only about two requests a minute. This works behind carrier NAT. In **push** mode the server calls the router directly, which needs a public IP. **Both** uses push and falls back to pull.
 - Every request in both directions is signed with HMAC-SHA256 and carries a timestamp. The router rejects replayed requests.
 
 **Rules** for incoming SMS: match by sender pattern (`+8801*`, `*bKash*`) and/or text. Each rule can keep the message on the SIM, send it to the server only or Telegram only, auto-reply, ignore it, or delete it.

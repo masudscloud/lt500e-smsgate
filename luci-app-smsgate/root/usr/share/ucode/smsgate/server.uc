@@ -18,7 +18,7 @@ export function sign(secret, ts, body) {
 	return sg.hmac_sha256(secret, `${ts}\n${body}`);
 }
 
-export function post(C, payload) {
+export function post(C, payload, timeout) {
 	let S = C.server;
 	if (!S.url)
 		return { ok: false, error: 'server URL not set' };
@@ -33,10 +33,10 @@ export function post(C, payload) {
 	let file = sprintf('%s/req.%s.json', sg.RUN, sg.random_hex(4));
 	fs.writefile(file, body);
 
-	let cmd = sprintf("%s -sS -m 30 %s -X POST " +
+	let cmd = sprintf("%s -sS -m %d %s -X POST " +
 		"-H 'Content-Type: application/json' -H %s -H %s -H %s " +
 		"--data-binary @%s -w '\\n%%{http_code}' %s",
-		CURL, S.insecure ? '-k' : '',
+		CURL, timeout ?? 30, S.insecure ? '-k' : '',
 		sg.shq('X-Device-Id: ' + S.device_id),
 		sg.shq('X-Timestamp: ' + ts),
 		sg.shq('X-Signature: ' + sig),
@@ -82,8 +82,9 @@ export function inbound(C, msgs) {
 	return { ok: r.ok, error: r.error, stored: r.data?.stored ?? [] };
 }
 
-export function poll(C, status) {
-	let r = post(C, { action: 'poll', status });
+/* wait > 0: the server holds the request open until a job arrives (long polling) */
+export function poll(C, status, wait) {
+	let r = post(C, { action: 'poll', status, wait: wait ?? 0 }, (wait ?? 0) + 20);
 	note(r.ok, r.error);
 	return { ok: r.ok, error: r.error, jobs: r.data?.jobs ?? [] };
 }
