@@ -53,36 +53,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download OpenWrt SDK (snapshot, ramips/mt76x8)
+      # same apk-tools version as OpenWrt (package/system/apk)
+      - name: Build apk-tools
         run: |
-          base=https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
-          sdk=$(curl -fsSL --retry 5 "$base/sha256sums" | grep -o 'openwrt-sdk-ramips-mt76x8_[^ ]*\.tar\.zst' | head -n1)
-          test -n "$sdk"
-          for i in 1 2 3 4 5; do
-            curl -fsSL --http1.1 --retry 5 --retry-all-errors -C - -o "$sdk" "$base/$sdk" && break
-            sleep 10
-          done
-          curl -fsSL "$base/sha256sums" | grep " \*\?$sdk\$" | sed 's/ \*\?/  /' | sha256sum -c -
-          mkdir sdk
-          tar --zstd -xf "$sdk" -C sdk --strip-components=1
-
-      - name: Feeds
-        working-directory: sdk
-        run: |
-          ./scripts/feeds update base packages luci
-          ./scripts/feeds install luci-base sms-tool curl ca-certificates ucode rpcd uhttpd
-          cp -r ../luci-app-smsgate package/
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build libssl-dev zlib1g-dev fakeroot
+          git clone https://github.com/alpinelinux/apk-tools.git /tmp/apk-tools
+          git -C /tmp/apk-tools checkout b5a31c0d865342ad80be10d68f1bb3d3ad9b0866
+          meson setup /tmp/apk-tools/build /tmp/apk-tools -Dlua=disabled -Ddocs=disabled -Dhelp=disabled \
+            -Dtests=disabled -Dzstd=disabled -Durl_backend=wget -Ddefault_library=static
+          ninja -C /tmp/apk-tools/build src/apk
 
       - name: Build package
-        working-directory: sdk
         run: |
-          echo 'CONFIG_PACKAGE_luci-app-smsgate=m' > .config
-          make defconfig
-          make package/luci-app-smsgate/compile -j"$(nproc)" || make package/luci-app-smsgate/compile -j1 V=s
-          mkdir -p ../out
-          find bin -name 'luci-app-smsgate*.apk' -exec cp {} ../out/ \;
-          ls -l ../out
-          test -n "$(ls ../out)"
+          fakeroot env APK=/tmp/apk-tools/build/src/apk scripts/mkapk.sh out
+          /tmp/apk-tools/build/src/apk adbdump out/*.apk | sed -n '1,30p'
 
       - name: Server bundle
         run: |

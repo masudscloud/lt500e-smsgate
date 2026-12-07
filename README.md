@@ -110,7 +110,7 @@ UCODE_LIB=/usr/local/lib/ucode tests/run.sh
 
 `tests/luci/harness.py` serves the LuCI pages on a PC, backed by the same simulated modem.
 
-Packages are built with the OpenWrt SDK on GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
+The package contains no compiled code, so GitHub Actions packs it directly with apk-tools ([`scripts/mkapk.sh`](scripts/mkapk.sh)). The result has the same layout as an OpenWrt SDK build. `luci-app-smsgate/Makefile` is a normal LuCI package Makefile, so the app also builds inside an OpenWrt tree or the SDK (`feeds/luci`).
 
 ## License
 

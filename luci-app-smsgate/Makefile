@@ -14,7 +14,7 @@ LUCI_TITLE:=SMS, USSD and call gateway for LTE modems
 LUCI_DESCRIPTION:=Read and send SMS, run USSD codes and ring numbers from LuCI. \
 	Forwards incoming SMS to your own server (signed HTTP API) and to a Telegram bot, \
 	and runs SMS/USSD/call jobs queued by the server or sent from Telegram.
-LUCI_DEPENDS:=+sms-tool +curl +ca-bundle +ucode +ucode-mod-fs +ucode-mod-uci \
+LUCI_DEPENDS:=+luci-base +sms-tool +curl +ca-bundle +ucode +ucode-mod-fs +ucode-mod-uci \
 	+ucode-mod-digest +ucode-mod-ubus +rpcd-mod-ucode +rpcd-mod-file +uhttpd
 LUCI_PKGARCH:=all
 LUCI_URL:=https://github.com/masudscloud/lt500e-smsgate
