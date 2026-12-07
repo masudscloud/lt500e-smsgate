@@ -54,6 +54,7 @@ check "modem sent the API SMS" "modem \"print(d['sent'][-1]['to'])\" | grep -q '
 echo "3. input validation"
 check "invalid number rejected" "api -d action=send -d to=abc -d text=x $B/api.php | grep -q 'invalid phone number'"
 check "USSD injection rejected" "api -d action=ussd --data-urlencode 'code=*1#;reboot' $B/api.php | grep -q 'invalid'"
+check "USSD closed without reply is reported as an error" "$UCODE $ROOT/usr/sbin/smsgated rpc ussd '{\"code\":\"*000#\"}' | grep -q 'without a reply'"
 check "wrong API key rejected" "curl -s -H 'Authorization: Bearer nope' -d action=send $B/api.php | grep -q '\"ok\":false'"
 
 echo "4. Telegram bot"

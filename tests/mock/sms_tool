@@ -37,6 +37,10 @@ elif cmd == 'ussd':
         d['ussd'] = 'menu'; st, txt = 1, "Menu:\n1. Balance\n2. Packs"
     elif d.get('ussd') == 'menu' and code in ('1', '2'):
         d['ussd'] = None; st, txt = 0, ("Balance: 50.25 Tk" if code == '1' else "Packs: none")
+    elif code == '*000#':
+        # network closes the session without text (seen on Airtel BD over 4G)
+        if dbg: print('debug: +CUSD: 2')
+        print('No response from modem.', file=sys.stderr); save(d); sys.exit(0)
     elif code == '*566#':
         st, txt = 0, "Your balance is 99.50 Tk. ধন্যবাদ"
     else:

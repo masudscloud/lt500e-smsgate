@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { sha256 } from 'digest';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 /* paths can be overridden from the environment for testing */
 const RUN_DIR = getenv('SMSGATE_RUN') ?? '/tmp/smsgate';
@@ -475,12 +475,15 @@ export function ussd(C, code, source) {
 			continue;
 		push(text, l);
 	}
-	let ok = (r.code == 0 && length(text) > 0) || st == 2;
+	/* "+CUSD: 2" without text: the network closed the session without answering */
+	let ok = (length(text) > 0) && (r.code == 0 || st == 2);
 	let res = {
 		ok,
 		status: st,
 		text: join('\n', text),
-		error: ok ? null : ussd_error(r)
+		error: ok ? null : (st == 2 && !length(text))
+			? 'the network ended the session without a reply (USSD may not be available on this network over 4G)'
+			: ussd_error(r)
 	};
 	hist_add(C, {
 		type: 'ussd', peer: code, text: res.text, status: ok ? `cusd${st}` : 'failed',
