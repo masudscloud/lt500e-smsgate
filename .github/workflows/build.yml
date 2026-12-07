@@ -56,9 +56,13 @@ jobs:
       - name: Download OpenWrt SDK (snapshot, ramips/mt76x8)
         run: |
           base=https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
-          sdk=$(curl -fsSL "$base/sha256sums" | grep -o 'openwrt-sdk-ramips-mt76x8_[^ ]*\.tar\.zst' | head -n1)
+          sdk=$(curl -fsSL --retry 5 "$base/sha256sums" | grep -o 'openwrt-sdk-ramips-mt76x8_[^ ]*\.tar\.zst' | head -n1)
           test -n "$sdk"
-          curl -fsSLO "$base/$sdk"
+          for i in 1 2 3 4 5; do
+            curl -fsSL --http1.1 --retry 5 --retry-all-errors -C - -o "$sdk" "$base/$sdk" && break
+            sleep 10
+          done
+          curl -fsSL "$base/sha256sums" | grep " \*\?$sdk\$" | sed 's/ \*\?/  /' | sha256sum -c -
           mkdir sdk
           tar --zstd -xf "$sdk" -C sdk --strip-components=1
 
