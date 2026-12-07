@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { sha256 } from 'digest';
 
-export const VERSION = '1.0.6';
+export const VERSION = '1.0.7';
 
 /* paths can be overridden from the environment for testing */
 const RUN_DIR = getenv('SMSGATE_RUN') ?? '/tmp/smsgate';
@@ -193,8 +193,11 @@ export function config() {
 		enabled: bool(m.enabled, true),
 		device: m.device ?? '/dev/ttyUSB1',
 		storage: m.storage ?? '',
-		poll_interval: max(1, int_or(m.poll_interval, 30)),
-		instant_sms: bool(m.instant_sms, true),
+		/* new SMS: "instant" (modem notice, +CMTI) or "interval" (check every poll_interval s) */
+		instant_sms: one_of(m.detect, [ 'instant', 'interval' ], bool(m.instant_sms, true) ? 'instant' : 'interval') == 'instant',
+		poll_interval: max(1, int_or(m.poll_interval, 5)),
+		/* instant mode: extra check every N seconds in case a notice is missed; 0 = off */
+		safety_interval: max(0, int_or(m.safety_interval, 30)),
 		urc_device: m.urc_device || '/dev/ttyUSB2',
 		ussd_raw: bool(m.ussd_raw, true),
 		partial_wait: int_or(m.partial_wait, 300),

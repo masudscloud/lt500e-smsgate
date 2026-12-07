@@ -13,7 +13,7 @@ if (PHP_SAPI !== 'cli' && basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basena
 	exit;
 }
 
-const SG_VERSION = '1.0.6';
+const SG_VERSION = '1.0.7';
 
 function sg_config(): array
 {

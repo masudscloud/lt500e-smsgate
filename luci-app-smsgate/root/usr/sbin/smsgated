@@ -286,7 +286,9 @@ function main_loop(once) {
 			break;
 
 		/* sleep until the next check, or until "smsgated urc" reports a new SMS */
-		let until = time() + (C.enabled ? C.poll_interval : 30);
+		let wait = !C.enabled ? 30 : !C.instant_sms ? C.poll_interval
+			: (C.safety_interval > 0 ? C.safety_interval : 86400);
+		let until = time() + wait;
 		while (time() < until) {
 			if (fs.stat(KICK)) {
 				fs.unlink(KICK);

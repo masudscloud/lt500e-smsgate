@@ -128,7 +128,7 @@ mkfifo $T/urc
 export MOCK_URC=$T/urc
 py "
 import json; p='$T/uci.json'; d=json.load(open(p)); m=d['smsgate']['main']
-m.update(urc_device='$T/urc', poll_interval='30', instant_sms='1')
+m.update(urc_device='$T/urc', detect='instant', safety_interval='30')
 json.dump(d, open(p, 'w'))"
 $UCODE $ROOT/usr/sbin/smsgated urc >$T/urc.log 2>&1 & UP=$!
 $UCODE $ROOT/usr/sbin/smsgated main >$T/main.log 2>&1 & MP=$!
@@ -139,7 +139,7 @@ T0=$(date +%s%N)
 printf '+CMTI: "ME",9\r\n' > $T/urc
 for i in $(seq 1 30); do grep -q 'instant hello' $T/run/history.json 2>/dev/null && break; sleep 0.1; done
 MS=$(( ($(date +%s%N) - T0) / 1000000 ))
-check "new SMS picked up right after +CMTI (${MS} ms, check interval 30 s)" "grep -q 'instant hello' $T/run/history.json && [ $MS -lt 2000 ]"
+check "new SMS picked up right after +CMTI (${MS} ms, safety check 30 s)" "grep -q 'instant hello' $T/run/history.json && [ $MS -lt 2000 ]"
 U() { $UCODE $ROOT/usr/sbin/smsgated rpc ussd "{\"code\":\"$1\"}"; }
 check "USSD reply read from the notice port" "U '*566#' | grep -q '12.00 Tk'"
 check "multi-line USSD menu keeps its lines and session" "U '*121#' | grep -q '\"status\": 1' && U '*121#' | grep -q 'Packs'"

@@ -98,6 +98,16 @@ return view.extend({
 		s.tab('advanced', _('Advanced'));
 
 		/* ---- general ---- */
+		o = s.taboption('general', form.DummyValue, '_how');
+		o.rawhtml = true;
+		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
+			'<b>' + _('How it works') + '</b><br>' +
+			_('1. A new SMS arrives on the SIM. The router notices it (see <i>New SMS detection</i> below).') + '<br>' +
+			_('2. The <b>Forwarding</b> tab decides where it goes: your server, Telegram, both or nowhere, and whether it is then deleted from the SIM.') + '<br>' +
+			_('3. Your server can also send SMS and dial USSD through the router (<b>Server API</b> tab), and so can Telegram (<b>Telegram bot</b> tab).') + '<br>' +
+			_('Watching the SIM happens inside the router and uses no internet data. Only forwarding a message and fetching jobs from the server use data.') +
+			'</div>';
+
 		o = s.taboption('general', form.Flag, 'enabled', _('Enable SMS gateway'),
 			_('Watches the SIM inbox, forwards messages and runs jobs from your server or Telegram.'));
 		o.default = '1';
@@ -109,15 +119,25 @@ return view.extend({
 		o.default = '/dev/ttyUSB1';
 		o.rmempty = false;
 
-		o = s.taboption('general', form.Flag, 'instant_sms', _('Instant SMS detection'),
-			_('The modem tells the router the moment an SMS arrives, and it is forwarded right away. Without this the router only finds new messages at the regular check below.'));
-		o.default = '1';
+		o = s.taboption('general', form.ListValue, 'detect', _('New SMS detection'),
+			_('<b>Instantly</b>: the modem tells the router the moment an SMS arrives (the "+CMTI" notice) and it is forwarded within about a second. The router does nothing in between. Recommended.') + '<br>' +
+			_('<b>Check at a fixed interval</b>: the router reads the SIM every few seconds whether or not anything arrived. New SMS wait up to one interval. Use this only if instant detection does not work with your modem.'));
+		o.value('instant', _('Instantly (modem notifies the router)'));
+		o.value('interval', _('Check at a fixed interval'));
+		o.default = 'instant';
 		o.rmempty = false;
 
-		o = s.taboption('general', form.Value, 'poll_interval', _('Also check the SIM every'),
-			_('seconds (1 or more). With instant detection this is only a safety net, 30 is plenty; without it, new SMS wait up to this long. Checking happens inside the router and uses no internet data.'));
-		o.datatype = 'range(1,3600)';
+		o = s.taboption('general', form.Value, 'safety_interval', _('Safety check every'),
+			_('seconds, 0 = off. An extra SIM check in case a notice is ever missed, for example right after the modem restarts. 30–60 seconds is plenty.'));
+		o.datatype = 'range(0,3600)';
 		o.placeholder = '30';
+		o.depends('detect', 'instant');
+
+		o = s.taboption('general', form.Value, 'poll_interval', _('Check the SIM every'),
+			_('seconds (1 or more). A new SMS is found at the next check, so this is the longest it waits. Lower values keep the router a little busier but use no internet data.'));
+		o.datatype = 'range(1,3600)';
+		o.placeholder = '5';
+		o.depends('detect', 'interval');
 
 		o = s.taboption('general', form.Flag, 'history_persist', _('Keep history after reboot'),
 			_('Stores sent messages and USSD history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
@@ -331,6 +351,7 @@ return view.extend({
 			_('Port where the modem reports new SMS and USSD replies when instant detection is on. On the EC200A this is /dev/ttyUSB2.'));
 		[ '/dev/ttyUSB0', '/dev/ttyUSB2', '/dev/ttyUSB3' ].forEach(d => o.value(d));
 		o.placeholder = '/dev/ttyUSB2';
+		o.depends('detect', 'instant');
 
 		o = s.taboption('advanced', form.Value, 'partial_wait', _('Wait for missing parts'),
 			_('seconds. Long messages arrive in parts; incomplete ones are forwarded anyway after this time.'));

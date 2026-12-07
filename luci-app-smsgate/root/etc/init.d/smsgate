@@ -11,7 +11,13 @@ start_service() {
 	local enabled tg_enabled tg_token srv_enabled srv_url srv_mode srv_jobs instant
 	config_load smsgate
 	config_get_bool enabled main enabled 1
-	config_get_bool instant main instant_sms 1
+	local detect
+	config_get detect main detect ''
+	if [ -z "$detect" ]; then
+		config_get_bool instant main instant_sms 1
+	else
+		[ "$detect" = instant ] && instant=1 || instant=0
+	fi
 	config_get_bool srv_enabled server enabled 0
 	config_get srv_url server url ''
 	config_get srv_mode server mode pull
