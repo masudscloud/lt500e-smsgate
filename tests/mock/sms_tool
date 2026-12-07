@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# Mock of obsy/sms_tool for testing the SMS gateway without a modem.
+import sys, json, os, getopt
+ST = os.environ.get('MOCK_MODEM', '/tmp/smsgate-test/modem.json')
+def load():
+    try: return json.load(open(ST))
+    except Exception: return {"sms": [], "sent": [], "ussd": None, "calls": [], "log": []}
+def save(d): json.dump(d, open(ST, 'w'))
+opts, args = getopt.getopt(sys.argv[1:], "b:c:d:Ds:f:jRrt:w:")
+o = dict(opts)
+d = load(); d.setdefault('log', []).append(args); cmd = args[0] if args else ''
+if cmd == 'recv':
+    out = []
+    for m in d['sms']:
+        e = {"index": m["index"], "sender": m["sender"], "timestamp": m["timestamp"]}
+        if m.get("total"):
+            e.update(reference=m["reference"], part=m["part"], total=m["total"])
+        e["content"] = m["content"]
+        out.append(e)
+    print(json.dumps({"msg": out}))
+elif cmd == 'send':
+    to, text = args[1], args[2]
+    if to == '+000':
+        print("sms not sent, code: 500", file=sys.stderr); save(d); sys.exit(1)
+    d['sent'].append({"to": to, "text": text}); print("sms sent successfully: %d" % len(d['sent']))
+elif cmd == 'delete':
+    i = int(args[1]); before = len(d['sms'])
+    d['sms'] = [m for m in d['sms'] if m['index'] != i]
+    print("delete msg from %d to %d" % (i, i))
+    print(("Deleted message %d" % i) if len(d['sms']) < before else ("Error deleting message %d: 321" % i))
+elif cmd == 'status':
+    print("Storage type: SM, used: %d, total: 50" % len(d['sms']))
+elif cmd == 'ussd':
+    code = args[1]; dbg = '-D' in o
+    if dbg: print('debug: AT+CUSD=1,"%s",15' % code)
+    if code == '*121#':
+        d['ussd'] = 'menu'; st, txt = 1, "Menu:\n1. Balance\n2. Packs"
+    elif d.get('ussd') == 'menu' and code in ('1', '2'):
+        d['ussd'] = None; st, txt = 0, ("Balance: 50.25 Tk" if code == '1' else "Packs: none")
+    elif code == '*566#':
+        st, txt = 0, "Your balance is 99.50 Tk. ধন্যবাদ"
+    else:
+        save(d); print("error: 4", file=sys.stderr); sys.exit(1)
+    if dbg: print('debug: +CUSD: %d,"%s",15' % (st, txt.split("\n")[0]))
+    print(txt)
+elif cmd == 'at':
+    c = args[1]
+    print(c)  # echo
+    if c.startswith('AT+CPIN?'):
+        print('+CPIN: READY'); print('+CSQ: 22,99'); print('+COPS: 0,0,"Grameenphone",7'); print('+CREG: 0,1'); print('+QNWINFO: "FDD LTE","47001","LTE BAND 3",1300')
+    elif c == 'AT+CLCC':
+        for k in d['calls']:
+            print('+CLCC: %d,%d,%d,0,0,"%s",145' % (k['id'], 1 if k['dir']=='in' else 0, 4 if k['dir']=='in' else 3, k['number']))
+    elif c.startswith('ATD'):
+        d['calls'].append({"id": 1, "dir": "out", "number": c[3:].rstrip(';')})
+    elif c == 'ATH':
+        d['calls'] = []
+    elif c.startswith('AT+CUSD=2') or c.startswith('AT+CPMS'):
+        d['ussd'] = None
+    elif c == 'AT+FAIL':
+        save(d); print('ERROR'); sys.exit(1)
+    print('OK')
+else:
+    print("usage", file=sys.stderr); sys.exit(2)
+save(d)

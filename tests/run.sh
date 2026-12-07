@@ -1,0 +1,89 @@
+#!/bin/bash
+# End-to-end test: router daemon (ucode, mocked modem) <-> PHP server (SQLite)
+# <-> fake Telegram API. Needs: ucode, php-cli with pdo_sqlite + curl, python3, openssl.
+set -u
+cd "$(dirname "$0")"
+. ./env.sh
+
+PASS=0 FAIL=0
+ok()   { PASS=$((PASS + 1)); echo "  ok   $1"; }
+bad()  { FAIL=$((FAIL + 1)); echo "  FAIL $1"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+py()   { python3 -c "$1"; }
+modem() { py "import json;d=json.load(open('$T/modem.json'));$1"; }
+
+B=http://127.0.0.1:8099
+PIDS=()
+cleanup() { kill "${PIDS[@]}" 2>/dev/null; }
+trap cleanup EXIT
+
+reset_env
+mkdir -p $T
+SMSGATE_CONFIG=$TESTS/server_config.php php -S 127.0.0.1:8099 -t ../server >$T/php.log 2>&1 & PIDS+=($!)
+php -S 127.0.0.1:8098 tgmock/router.php >$T/tg-php.log 2>&1 & PIDS+=($!)
+sleep 1
+
+KEY=$(SMSGATE_CONFIG=$TESTS/server_config.php php seed_server.php pull)
+py "
+import json; p='$T/uci.json'; d=json.load(open(p)); s=d['smsgate']
+s['server'].update(enabled='1', url='$B/api.php', mode='pull')
+s['telegram'].update(enabled='1', token='TEST', api_base='http://127.0.0.1:8098/tg')
+json.dump(d, open(p, 'w'))"
+
+api() { curl -s -H "Authorization: Bearer $KEY" "$@"; }
+job() { api "$B/api.php?action=job&id=$1" | py "import sys,json;print(json.load(sys.stdin)['job']['$2'])"; }
+
+echo "1. inbox -> server + Telegram, delete after stored"
+$UCODE $ROOT/usr/sbin/smsgated once
+N=$(api "$B/api.php?action=messages&limit=50" | py "import sys,json;print(len(json.load(sys.stdin)['messages']))")
+check "3 complete messages stored on the server" '[ "$N" = 3 ]'
+check "multipart message merged" "api '$B/api.php?action=messages' | grep -q 'first part, second part'"
+LEFT=$(modem "print(','.join(sorted(m['sender'] for m in d['sms'])))")
+check "SIM keeps only the 'keep' rule match and the partial message" '[ "$LEFT" = "+8801911000003,bKash" ]'
+check "Telegram got a notification per forwarded message" '[ $(grep -c sendMessage $T/tg.log) -ge 3 ]'
+check "spam rule deleted without forwarding" "! grep -q LOTTERY $T/tg.log"
+
+echo "2. jobs from the server API (pull)"
+api --data-urlencode action=send -d to=+8801700000009 --data-urlencode "text=হ্যালো from API" $B/api.php >/dev/null
+api --data-urlencode action=ussd --data-urlencode "code=*566#" $B/api.php >/dev/null
+$UCODE $ROOT/usr/sbin/smsgated once
+check "SMS job done" '[ "$(job 1 status)" = done ]'
+check "USSD job done with the network reply" "job 2 result | grep -q '99.50'"
+check "modem sent the API SMS" "modem \"print(d['sent'][-1]['to'])\" | grep -q '+8801700000009'"
+
+echo "3. input validation"
+check "invalid number rejected" "api -d action=send -d to=abc -d text=x $B/api.php | grep -q 'invalid phone number'"
+check "USSD injection rejected" "api -d action=ussd --data-urlencode 'code=*1#;reboot' $B/api.php | grep -q 'invalid'"
+check "wrong API key rejected" "curl -s -H 'Authorization: Bearer nope' -d action=send $B/api.php | grep -q '\"ok\":false'"
+
+echo "4. Telegram bot"
+: > $T/tg.log
+$UCODE tg_send.uc '/status' '✉️ Send SMS' '+8801700000055' 'from telegram' '/ussd *121#' '1' '@999 /inbox'
+check "status reply" "grep -q 'Grameenphone' $T/tg.log"
+check "guided send flow sends the SMS" "modem \"print(d['sent'][-1])\" | grep -q 'from telegram'"
+check "USSD menu session continues with the reply" "grep -q 'Balance: 50.25' $T/tg.log"
+check "unauthorised chat is refused" "grep -q 'not authorised' $T/tg.log"
+
+echo "5. push mode (server -> router)"
+python3 cgiwrap.py $ROOT/www/smsgate-api/cgi-bin/api >$T/cgi.log 2>&1 & PIDS+=($!)
+sleep 1
+py "
+import json; p='$T/uci.json'; d=json.load(open(p)); d['smsgate']['server']['mode']='both'; json.dump(d, open(p, 'w'))"
+SMSGATE_CONFIG=$TESTS/server_config.php php seed_server.php both http://127.0.0.1:8765/cgi-bin/api >/dev/null
+R=$(api --data-urlencode "to=+8801700000099" -d action=send -d text=pushed $B/api.php)
+check "pushed job completes immediately" "echo '$R' | grep -q '\"status\":\"done\"'"
+sig() { printf '%s\n%s' "$1" "$2" | openssl dgst -sha256 -hmac s3cr3t -r | cut -d' ' -f1; }
+TS=$(date +%s); BODY='{"action":"ping"}'
+check "bad signature refused" "[ \$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Device-Id: lt500e-test' -H 'X-Timestamp: $TS' -H 'X-Signature: 00' -d '$BODY' http://127.0.0.1:8765/cgi-bin/api) = 401 ]"
+S=$(sig $TS "$BODY")
+curl -s -o /dev/null -H "X-Device-Id: lt500e-test" -H "X-Timestamp: $TS" -H "X-Signature: $S" -d "$BODY" http://127.0.0.1:8765/cgi-bin/api
+check "replayed request refused" "[ \$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Device-Id: lt500e-test' -H 'X-Timestamp: $TS' -H 'X-Signature: $S' -d '$BODY' http://127.0.0.1:8765/cgi-bin/api) = 409 ]"
+kill ${PIDS[2]} 2>/dev/null; sleep 0.3
+R=$(api --data-urlencode "to=+8801700000100" -d action=send -d text=fallback $B/api.php)
+check "router unreachable: job stays queued" "echo '$R' | grep -q '\"status\":\"queued\"'"
+$UCODE $ROOT/usr/sbin/smsgated once
+check "queued job picked up by pull fallback" "modem \"print(d['sent'][-1]['text'])\" | grep -q fallback"
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ $FAIL = 0 ]

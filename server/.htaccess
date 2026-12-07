@@ -1,0 +1,12 @@
+# keep configuration and library files private
+<FilesMatch "^(config\.php|config\.sample\.php)$">
+	Require all denied
+</FilesMatch>
+RedirectMatch 403 ^.*/lib/.*$
+
+# pass the Authorization header to PHP (needed for the API on some hosts)
+<IfModule mod_rewrite.c>
+	RewriteEngine On
+	RewriteCond %{HTTP:Authorization} .
+	RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>

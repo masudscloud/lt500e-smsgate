@@ -1,0 +1,378 @@
+'use strict';
+'require view';
+'require form';
+'require dom';
+'require uci';
+'require ui';
+'require smsgate.common as sg';
+
+// SMS Gateway for OpenWrt - settings
+// Copyright (C) 2026 Masud Rana
+// SPDX-License-Identifier: GPL-2.0-only
+
+function randomSecret() {
+	const b = new Uint8Array(24);
+	window.crypto.getRandomValues(b);
+	return Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+}
+
+/* saved-but-not-applied changes; the backend only sees applied settings */
+function pendingChanges() {
+	return L.resolveDefault(uci.changes(), {}).then(c => !!(c?.smsgate?.length));
+}
+
+return view.extend({
+	load: function() {
+		return Promise.all([
+			uci.load('smsgate'),
+			L.resolveDefault(sg.api.status(), null)
+		]);
+	},
+
+	testButton: function(label, fn, describe) {
+		return function(section_id) {
+			const out = E('span', { 'class': 'sg-tiny', 'style': 'margin-left:8px' });
+			const btn = E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, function() {
+				dom.content(out, [ E('span', { 'class': 'sg-spin' }), ' ', _('Testing…') ]);
+				return pendingChanges().then(p => {
+					if (p) {
+						dom.content(out, E('span', { 'style': 'color:var(--sg-warn)' }, _('Apply your saved changes first, then test.')));
+						return;
+					}
+					return fn().then(r => {
+					dom.content(out, r?.ok
+						? E('span', { 'style': 'color:var(--sg-ok)' }, '✔ ' + describe(r))
+						: E('span', { 'style': 'color:var(--sg-err)' }, '✘ ' + (r?.error ?? _('failed'))));
+					});
+				}).catch(e => dom.content(out, E('span', { 'style': 'color:var(--sg-err)' }, '✘ ' + sg.errText(e))));
+			}) }, label);
+			return E('div', {}, [ btn, out ]);
+		};
+	},
+
+	renderAtConsole: function() {
+		const input = E('input', { 'type': 'text', 'class': 'cbi-input-text sg-grow', 'placeholder': 'AT+CSQ', 'autocomplete': 'off', 'spellcheck': 'false' });
+		const term = E('div', { 'class': 'sg-term' }, _('Send an AT command to the modem. Example: AT+CSQ (signal), AT+COPS? (operator), ATI (modem info).'));
+		const go = () => {
+			const cmd = input.value.trim();
+			if (!/^AT/i.test(cmd)) {
+				sg.toast(_('Commands must start with AT.'), 'error');
+				return;
+			}
+			term.textContent += '\n> ' + cmd + '\n';
+			input.value = '';
+			return sg.api.at(cmd).then(r => {
+				const lines = (r?.lines ?? []).filter(l => l.trim() != '' && l.trim() != cmd);
+				term.textContent += (lines.length ? lines.join('\n') + '\n' : '') + (r?.ok ? 'OK\n' : (r?.error ?? 'ERROR') + '\n');
+				term.scrollTop = term.scrollHeight;
+			}).catch(e => { term.textContent += sg.errText(e) + '\n'; });
+		};
+		input.addEventListener('keydown', ev => { if (ev.key == 'Enter') { ev.preventDefault(); go(); } });
+
+		return E('div', { 'class': 'cbi-section sg-wrap' }, [
+			E('h3', {}, _('Modem console')),
+			E('div', { 'class': 'cbi-section-descr' }, _('For troubleshooting. Wrong commands can change modem settings - only use commands you know.')),
+			term,
+			E('div', { 'class': 'sg-row', 'style': 'margin-top:8px' }, [
+				input,
+				E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': go }, _('Send')),
+				E('button', { 'class': 'btn cbi-button', 'click': () => { term.textContent = ''; } }, _('Clear'))
+			])
+		]);
+	},
+
+	render: function(data) {
+		sg.injectCSS();
+		const status = data[1];
+		let m, s, o;
+
+		m = new form.Map('smsgate', _('SMS Gateway settings'),
+			_('Read and send SMS, run USSD codes and ring numbers with the built-in LTE modem. Incoming messages can be forwarded to your own server and to Telegram.'));
+
+		s = m.section(form.NamedSection, 'main', 'smsgate');
+		s.addremove = false;
+		s.tab('general', _('General'));
+		s.tab('server', _('Server API'));
+		s.tab('telegram', _('Telegram bot'));
+		s.tab('calls', _('Calls'));
+		s.tab('advanced', _('Advanced'));
+
+		/* ---- general ---- */
+		o = s.taboption('general', form.Flag, 'enabled', _('Enable SMS gateway'),
+			_('Watches the SIM inbox, forwards messages and runs jobs from your server or Telegram.'));
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('general', form.Value, 'device', _('Modem AT port'),
+			_('On the Cudy LT500E (Quectel EC200A) this is /dev/ttyUSB1.'));
+		[ '/dev/ttyUSB0', '/dev/ttyUSB1', '/dev/ttyUSB2', '/dev/ttyUSB3' ].forEach(d => o.value(d));
+		o.default = '/dev/ttyUSB1';
+		o.rmempty = false;
+
+		o = s.taboption('general', form.Value, 'poll_interval', _('Check for new SMS every'), _('seconds'));
+		o.datatype = 'range(5,3600)';
+		o.placeholder = '15';
+
+		o = s.taboption('general', form.Flag, 'history_persist', _('Keep history after reboot'),
+			_('Stores sent messages and call history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
+		o.default = '0';
+
+		/* ---- server ---- */
+		o = s.taboption('server', form.DummyValue, '_server_help');
+		o.rawhtml = true;
+		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
+			_('Every received SMS is sent to your server. When the server confirms it is stored, the message is deleted from the SIM to free space. Your server can also queue SMS, USSD and call jobs for the router.') +
+			'</div>';
+
+		o = s.taboption('server', form.Flag, 'srv_enabled', _('Enable server sync'));
+		o.ucisection = 'server';
+		o.ucioption = 'enabled';
+		o.rmempty = false;
+
+		o = s.taboption('server', form.Value, 'url', _('Server API URL'),
+			_('The <code>api.php</code> address of your SMS Gateway server.'));
+		o.ucisection = 'server';
+		o.placeholder = 'https://example.com/smsgate/api.php';
+		o.validate = function(sid, v) {
+			if (!v) return true;
+			return /^https?:\/\/[^\s/]+/.test(v) ? true : _('Must start with http:// or https://');
+		};
+
+		o = s.taboption('server', form.Value, 'device_id', _('Device ID'),
+			_('Add a device with this ID on the server.'));
+		o.ucisection = 'server';
+		o.datatype = 'and(minlength(3),maxlength(64))';
+		o.validate = function(sid, v) {
+			return !v || /^[A-Za-z0-9._-]+$/.test(v) ? true : _('Use letters, digits, dot, dash or underscore');
+		};
+
+		const secret = s.taboption('server', form.Value, 'secret', _('Shared secret'),
+			_('Used to sign every request in both directions. Copy the same value into the device on the server.'));
+		secret.ucisection = 'server';
+		secret.password = true;
+		secret.datatype = 'minlength(16)';
+
+		o = s.taboption('server', form.Button, '_gen', ' ');
+		o.inputtitle = _('Generate new secret');
+		o.inputstyle = 'neutral';
+		o.onclick = function(ev, sid) {
+			const el = secret.getUIElement(sid);
+			el.setValue(randomSecret());
+			el.triggerValidation?.();
+			const input = el.node?.querySelector('input');
+			if (input) {
+				input.type = 'text';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+			}
+			sg.toast(_('New secret generated - copy it to your server, then Save & Apply.'));
+		};
+
+		o = s.taboption('server', form.ListValue, 'mode', _('How jobs reach the router'),
+			_('<b>Pull</b>: the router asks the server for new jobs every few seconds - works everywhere, also behind carrier NAT. <b>Push</b>: the server connects to the router directly, instantly - needs a public IP. <b>Both</b>: push, with pull as a fallback.'));
+		o.ucisection = 'server';
+		o.value('pull', _('Pull (router checks the server)'));
+		o.value('push', _('Push (server calls the router)'));
+		o.value('both', _('Both'));
+		o.default = 'pull';
+
+		o = s.taboption('server', form.Value, 'pull_interval', _('Check for jobs every'), _('seconds. Lower is faster but uses more data.'));
+		o.ucisection = 'server';
+		o.datatype = 'range(5,3600)';
+		o.placeholder = '20';
+		o.depends({ mode: 'pull' });
+		o.depends({ mode: 'both' });
+
+		o = s.taboption('server', form.Value, 'push_port', _('Push API port'),
+			_('Opened on the WAN firewall automatically. Your server calls <code>http://PUBLIC-IP:PORT/cgi-bin/api</code>.'));
+		o.ucisection = 'server';
+		o.datatype = 'port';
+		o.placeholder = '8765';
+		o.depends({ mode: 'push' });
+		o.depends({ mode: 'both' });
+
+		o = s.taboption('server', form.Flag, 'delete_on_ok', _('Delete SMS from SIM once stored'),
+			_('Recommended: keeps the SIM from filling up. Rules can still keep chosen messages.'));
+		o.ucisection = 'server';
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('server', form.DummyValue, '_test_server', _('Connection test'),
+			_('Sends a signed ping using the applied settings - Save & Apply first.'));
+		o.ucisection = 'server';
+		o.renderWidget = this.testButton(_('Test server'), () => sg.api.testServer(),
+			r => _('Server answered%s').format(r.data?.server_time ? ' (' + _('server time %s').format(r.data.server_time) + ')' : ''));
+
+		/* ---- telegram ---- */
+		o = s.taboption('telegram', form.DummyValue, '_tg_help');
+		o.rawhtml = true;
+		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
+			_('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send, dial USSD and ring numbers from your phone.') +
+			'</div>';
+
+		o = s.taboption('telegram', form.Flag, 'tg_enabled', _('Enable Telegram bot'));
+		o.ucisection = 'telegram';
+		o.ucioption = 'enabled';
+		o.rmempty = false;
+
+		o = s.taboption('telegram', form.Value, 'token', _('Bot token'));
+		o.ucisection = 'telegram';
+		o.password = true;
+		o.placeholder = '123456789:AA…';
+		o.validate = function(sid, v) {
+			return !v || /^[0-9]{5,15}:[A-Za-z0-9_-]{30,}$/.test(v) ? true : _('This does not look like a bot token');
+		};
+
+		o = s.taboption('telegram', form.DynamicList, 'chat_id', _('Allowed chat ids'),
+			_('Only these chats can use the bot and receive messages. Group chat ids start with a minus sign.'));
+		o.ucisection = 'telegram';
+		o.datatype = 'and(minlength(1),maxlength(20))';
+		o.validate = function(sid, v) {
+			return !v || /^-?[0-9]{3,20}$/.test(v) ? true : _('A chat id is a number');
+		};
+
+		o = s.taboption('telegram', form.Flag, 'notify_sms', _('Forward new SMS'));
+		o.ucisection = 'telegram';
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('telegram', form.Flag, 'notify_calls', _('Tell me about incoming calls'));
+		o.ucisection = 'telegram';
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('telegram', form.Flag, 'notify_errors', _('Tell me about problems'),
+			_('For example when the server cannot be reached.'));
+		o.ucisection = 'telegram';
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('telegram', form.Flag, 'delete_after_notify', _('Delete SMS from SIM after Telegram delivery'),
+			_('Only when server sync is off. With server sync on, messages are deleted after the server stores them.'));
+		o.ucisection = 'telegram';
+		o.default = '0';
+
+		o = s.taboption('telegram', form.DummyValue, '_test_tg', _('Connection test'),
+			_('Checks the token and sends a test message to every allowed chat (uses the applied settings).'));
+		o.ucisection = 'telegram';
+		o.renderWidget = this.testButton(_('Send test message'), () => sg.api.testTelegram(),
+			r => (r.bot ? '@' + r.bot + ' - ' : '') + (r.warning ?? _('test message sent')));
+
+		/* ---- calls ---- */
+		o = s.taboption('calls', form.Flag, 'watch', _('Watch incoming calls'),
+			_('Logs incoming calls and notifies Telegram and your server.'));
+		o.ucisection = 'calls';
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('calls', form.Flag, 'auto_reject', _('Reject incoming calls'),
+			_('Hang up automatically after logging the caller. The router cannot answer calls with audio.'));
+		o.ucisection = 'calls';
+		o.default = '0';
+
+		o = s.taboption('calls', form.Value, 'ring_seconds', _('Default ring time'), _('seconds before an outgoing call is hung up'));
+		o.ucisection = 'calls';
+		o.datatype = 'range(3,120)';
+		o.placeholder = '15';
+
+		/* ---- advanced ---- */
+		o = s.taboption('advanced', form.ListValue, 'storage', _('SMS storage'),
+			_('Where the modem keeps messages. "Automatic" uses the modem default.'));
+		o.value('', _('Automatic'));
+		o.value('SM', _('SIM card (SM)'));
+		o.value('ME', _('Modem memory (ME)'));
+		o.value('MT', _('Both (MT)'));
+
+		o = s.taboption('advanced', form.Value, 'partial_wait', _('Wait for missing parts'),
+			_('seconds. Long messages arrive in parts; incomplete ones are forwarded anyway after this time.'));
+		o.datatype = 'range(30,86400)';
+		o.placeholder = '300';
+
+		o = s.taboption('advanced', form.Value, 'history_size', _('History size'), _('entries kept for sent messages, USSD and calls'));
+		o.datatype = 'range(50,5000)';
+		o.placeholder = '500';
+
+		o = s.taboption('advanced', form.Flag, 'ussd_raw', _('Send USSD codes unencoded'),
+			_('Works with most operators. Turn off if USSD codes are rejected.'));
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('advanced', form.Flag, 'insecure', _('Skip TLS certificate check'),
+			_('Only for testing with a self-signed certificate on your server.'));
+		o.ucisection = 'server';
+		o.default = '0';
+
+		o = s.taboption('advanced', form.Value, 'api_base', _('Telegram API address'),
+			_('Change only if you use a Telegram Bot API proxy.'));
+		o.ucisection = 'telegram';
+		o.placeholder = 'https://api.telegram.org';
+
+		/* ---- rules ---- */
+		s = m.section(form.GridSection, 'rule', _('Message rules'),
+			_('Decide what happens to incoming SMS. Rules are checked top to bottom; all matching rules apply. Sender patterns can use * (e.g. <code>+8801*</code> or <code>*bKash*</code>). Messages that match no rule go to the server and Telegram.'));
+		s.anonymous = true;
+		s.addremove = true;
+		s.sortable = true;
+		s.nodescriptions = true;
+		s.addbtntitle = _('Add rule');
+
+		o = s.option(form.Flag, 'enabled', _('On'));
+		o.default = '1';
+		o.rmempty = false;
+		o.editable = true;
+
+		o = s.option(form.Value, 'name', _('Name'));
+		o.placeholder = _('e.g. Bank OTP');
+
+		o = s.option(form.Value, 'sender', _('Sender'));
+		o.placeholder = '*';
+
+		o = s.option(form.Value, 'contains', _('Text contains'));
+		o.placeholder = _('(anything)');
+
+		o = s.option(form.ListValue, 'action', _('Action'));
+		o.value('keep', _('Forward, but keep on SIM'));
+		o.value('server_only', _('Server only (no Telegram)'));
+		o.value('telegram_only', _('Telegram only (no server)'));
+		o.value('autoreply', _('Forward and auto-reply'));
+		o.value('ignore', _('Ignore (leave on SIM)'));
+		o.value('delete', _('Delete without forwarding'));
+		o.default = 'keep';
+		o.textvalue = function(sid) {
+			const v = this.cfgvalue(sid) ?? this.default;
+			const i = this.keylist.indexOf(v);
+			return i >= 0 ? this.vallist[i] : v;
+		};
+
+		o = s.option(form.Value, 'reply', _('Auto-reply text'),
+			_('Sent once per hour at most to the same number.'));
+		o.depends('action', 'autoreply');
+		o.placeholder = _('Thanks, we got your message.');
+		o.modalonly = true;
+
+		/* ---- USSD shortcuts ---- */
+		s = m.section(form.GridSection, 'preset', _('USSD shortcuts'),
+			_('One-tap codes on the USSD page and in the Telegram bot.'));
+		s.anonymous = true;
+		s.addremove = true;
+		s.sortable = true;
+		s.nodescriptions = true;
+		s.addbtntitle = _('Add shortcut');
+
+		o = s.option(form.Value, 'name', _('Name'));
+		o.placeholder = _('Balance');
+		o.rmempty = false;
+
+		o = s.option(form.Value, 'code', _('Code'));
+		o.placeholder = '*566#';
+		o.rmempty = false;
+		o.validate = function(sid, v) {
+			return sg.validUssd(v) ? true : _('Digits, * and # only');
+		};
+
+		return m.render().then(node => E('div', { 'class': 'sg-wrap' }, [
+			status ? sg.statusBar(status) : '',
+			node,
+			this.renderAtConsole()
+		]));
+	}
+});

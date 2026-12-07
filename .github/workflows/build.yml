@@ -1,0 +1,97 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libjson-c-dev php-cli php-sqlite3 php-curl php-mbstring nodejs
+
+      - name: Build ucode
+        run: |
+          git clone --depth 1 https://github.com/jow-/ucode.git /tmp/ucode
+          cmake -S /tmp/ucode -B /tmp/ucode/build -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF -DDIGEST_SUPPORT=OFF \
+            -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DLOG_SUPPORT=OFF -DFFI_SUPPORT=OFF \
+            -DSOCKET_SUPPORT=OFF -DIO_SUPPORT=OFF -DZLIB_SUPPORT=OFF -DDEBUG_SUPPORT=OFF
+          cmake --build /tmp/ucode/build -j"$(nproc)"
+          sudo cmake --install /tmp/ucode/build
+          sudo ldconfig
+
+      - name: Lint
+        run: |
+          for f in $(find server -name '*.php') tests/*.php; do php -l "$f" >/dev/null || exit 1; done
+          for f in $(find luci-app-smsgate/htdocs -name '*.js'); do node --check "$f" || exit 1; done
+          sh -n luci-app-smsgate/root/etc/init.d/smsgate
+          sh -n luci-app-smsgate/root/etc/uci-defaults/80_smsgate
+          for f in luci-app-smsgate/root/usr/share/rpcd/acl.d/*.json luci-app-smsgate/root/usr/share/luci/menu.d/*.json; do
+            python3 -m json.tool "$f" >/dev/null || exit 1
+          done
+          # compiling the entry points also compiles every module they import
+          R=$PWD/luci-app-smsgate/root
+          for f in $R/usr/sbin/smsgated $R/www/smsgate-api/cgi-bin/api $R/usr/share/rpcd/ucode/smsgate.uc; do
+            ucode -L $PWD/tests/shims -L $R/usr/share/ucode -L /usr/local/lib/ucode -c -o /dev/null "$f" || exit 1
+          done
+
+      - name: End-to-end test
+        run: UCODE_LIB=/usr/local/lib/ucode tests/run.sh
+
+  package:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download OpenWrt SDK (snapshot, ramips/mt76x8)
+        run: |
+          base=https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
+          sdk=$(curl -fsSL "$base/sha256sums" | grep -o 'openwrt-sdk-ramips-mt76x8_[^ ]*\.tar\.zst' | head -n1)
+          test -n "$sdk"
+          curl -fsSLO "$base/$sdk"
+          mkdir sdk
+          tar --zstd -xf "$sdk" -C sdk --strip-components=1
+
+      - name: Feeds
+        working-directory: sdk
+        run: |
+          ./scripts/feeds update base packages luci
+          ./scripts/feeds install luci-base sms-tool curl ca-certificates ucode rpcd uhttpd
+          cp -r ../luci-app-smsgate package/
+
+      - name: Build package
+        working-directory: sdk
+        run: |
+          echo 'CONFIG_PACKAGE_luci-app-smsgate=m' > .config
+          make defconfig
+          make package/luci-app-smsgate/compile -j"$(nproc)" || make package/luci-app-smsgate/compile -j1 V=s
+          mkdir -p ../out
+          find bin -name 'luci-app-smsgate*.apk' -exec cp {} ../out/ \;
+          ls -l ../out
+          test -n "$(ls ../out)"
+
+      - name: Server bundle
+        run: |
+          v=$(sed -n 's/^PKG_VERSION:=//p' luci-app-smsgate/Makefile)
+          tar -czf "out/smsgate-server-$v.tar.gz" --transform 's,^server,smsgate-server,' server
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smsgate
+          path: out/*
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*

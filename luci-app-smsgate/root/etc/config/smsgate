@@ -1,0 +1,43 @@
+
+config smsgate 'main'
+	option enabled '1'
+	option device '/dev/ttyUSB1'
+	option storage ''
+	option poll_interval '15'
+	option ussd_raw '1'
+	option partial_wait '300'
+	option history_size '500'
+	option history_persist '0'
+
+config server 'server'
+	option enabled '0'
+	option url ''
+	option device_id ''
+	option secret ''
+	option mode 'pull'
+	option pull_interval '20'
+	option delete_on_ok '1'
+	option push_port '8765'
+	option insecure '0'
+
+config telegram 'telegram'
+	option enabled '0'
+	option token ''
+	option notify_sms '1'
+	option notify_calls '1'
+	option notify_errors '1'
+	option delete_after_notify '0'
+	option api_base 'https://api.telegram.org'
+
+config calls 'calls'
+	option watch '1'
+	option auto_reject '0'
+	option ring_seconds '15'
+
+config preset
+	option name 'Balance'
+	option code '*566#'
+
+config preset
+	option name 'My number'
+	option code '*2#'

@@ -1,0 +1,117 @@
+# SMS Gateway for OpenWrt
+
+SMS, USSD and call control for OpenWrt routers with a built-in LTE modem, written for the **Cudy LT500E** (Quectel EC200A) running [OpenWrt for Cudy LT500E](https://github.com/masudscloud/OpenWRT-for-Cudy-LT500E). Includes a LuCI app on the router, a PHP/MySQL server you host yourself, and an optional Telegram bot.
+
+Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudscloud))
+
+| Messages | USSD |
+|---|---|
+| ![Messages page](docs/messages.png) | ![USSD page](docs/ussd.png) |
+
+<sub>Screenshots use sample data.</sub>
+
+## Features
+
+**On the router (LuCI → Modem → SMS & USSD)**
+- Chat-style inbox. Long messages are joined into one, and Bangla and other Unicode text works. You can search conversations, see unread counts and delete single messages or whole threads.
+- The compose box shows a live character and SMS-part counter (GSM-7 or Unicode).
+- USSD console with menu sessions: reply to operator menus, end a session, one-tap shortcuts and a history of recent codes.
+- Calls: ring a number for a set time and hang up. Incoming calls are logged and can be rejected automatically. There is no voice; the router has no audio path.
+- Status bar with SIM state, operator, network type, signal and SIM storage use.
+- Activity log, service status and an AT command console.
+
+**Server sync**
+- Every received SMS goes to your server. Once the server confirms it is stored, the router deletes it from the SIM.
+- Your server or app can send SMS, dial USSD (and get the reply) and ring numbers through the router.
+- Jobs reach the router in one of two ways. In **pull** mode the router checks the server every few seconds, which works behind carrier NAT. In **push** mode the server calls the router directly, which needs a public IP. **Both** uses push and falls back to pull.
+- Every request in both directions is signed with HMAC-SHA256 and carries a timestamp. The router rejects replayed requests.
+
+**Rules** for incoming SMS: match by sender pattern (`+8801*`, `*bKash*`) and/or text. Each rule can keep the message on the SIM, send it to the server only or Telegram only, auto-reply, ignore it, or delete it.
+
+**Telegram bot**: new SMS arrive with *Reply* and *Delete* buttons. The bot also has `/inbox`, guided `/send`, `/ussd` with menu replies and shortcut buttons, `/call`, `/hangup` and `/status`. Only the chat IDs you allow can use it.
+
+**Server dashboard** (PHP 7.4+, MySQL/MariaDB)
+- Pages: messages, compose, USSD console, calls, outbox and job status, device status.
+- API keys for your own apps, and a signed webhook for every new SMS.
+
+## Install on the router
+
+1. Download `luci-app-smsgate-*.apk` from [Releases](../../releases) and copy it to the router, e.g. `scp -O luci-app-smsgate-*.apk root@192.168.1.1:/tmp/`.
+2. Install it. The dependencies (`sms-tool`, `curl`, ucode modules) come from the OpenWrt package feeds:
+   ```sh
+   apk update
+   apk add --allow-untrusted /tmp/luci-app-smsgate-*.apk
+   ```
+3. Open **LuCI → Modem → SMS & USSD**. The modem AT port defaults to `/dev/ttyUSB1` (EC200A).
+
+## Server
+
+Requirements: PHP 7.4 or newer with `pdo_mysql` and `curl`, and MySQL or MariaDB. Any normal shared host works.
+
+1. Download `smsgate-server-*.tar.gz` from Releases, or copy the [`server/`](server) folder. Upload it to your web space, e.g. `https://example.com/smsgate/`.
+2. Create a database and user:
+   ```sql
+   CREATE DATABASE smsgate CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'smsgate'@'localhost' IDENTIFIED BY 'a-strong-password';
+   GRANT ALL ON smsgate.* TO 'smsgate'@'localhost';
+   ```
+3. Copy `config.sample.php` to `config.php` and enter the database details. The tables are created automatically.
+4. Open `https://example.com/smsgate/` and create your admin account.
+5. In LuCI go to **Settings → Server API**. Enable it, enter `https://example.com/smsgate/api.php` and press *Generate new secret*. Then **Save & Apply**.
+6. On the dashboard go to **Devices** and add the router with the same *Device ID* and *Shared secret*. Back in LuCI, *Test server* should report success.
+
+On Apache the included `.htaccess` protects `config.php` and `lib/`. On nginx add:
+```nginx
+location ~ ^/smsgate/(config\.php|config\.sample\.php|lib/) { deny all; }
+```
+
+### Push mode
+
+Choose *Push* or *Both* in LuCI. The router then opens TCP port 8765 (configurable) on WAN. On the server, set the device's push URL to `http://ROUTER-PUBLIC-IP:8765/cgi-bin/api`. Most mobile networks use carrier NAT and give no reachable public IP; in that case stay with **Pull**.
+
+## Telegram bot
+
+1. In Telegram, talk to **@BotFather**, send `/newbot` and copy the token.
+2. In LuCI go to **Settings → Telegram bot**. Enable it, paste the token, then **Save & Apply**.
+3. Open your bot and send `/start`. It answers with your chat ID.
+4. Add that chat ID under *Allowed chat ids*, **Save & Apply**, then press *Send test message*.
+
+## API for your apps
+
+Create a key under **API & Webhook** on the dashboard. Parameters can be JSON, form fields or a query string.
+
+```sh
+# send an SMS
+curl -H "Authorization: Bearer KEY" -d action=send \
+     --data-urlencode "to=+8801XXXXXXXXX" --data-urlencode "text=Hello" https://example.com/smsgate/api.php
+
+# dial USSD, then read the job for the answer
+curl -H "Authorization: Bearer KEY" -d action=ussd --data-urlencode "code=*566#" https://example.com/smsgate/api.php
+curl -H "Authorization: Bearer KEY" "https://example.com/smsgate/api.php?action=job&id=JOB_ID"
+
+# ring a number for 10 seconds
+curl -H "Authorization: Bearer KEY" -d action=call --data-urlencode "to=+8801XXXXXXXXX" -d seconds=10 https://example.com/smsgate/api.php
+
+# messages received after a given id
+curl -H "Authorization: Bearer KEY" "https://example.com/smsgate/api.php?action=messages&since_id=0"
+```
+
+A job moves through the states `queued` → `sent_to_device` → `done` or `failed`. A USSD reply is in `job.result.text`. If `job.result.session` is `1`, the network expects an answer; send it as another `ussd` job. Add `device=<id>` when you have more than one router.
+
+**Webhook**: each new SMS is POSTed as `{"event":"sms.received","message":{...}}`. Verify it with `X-SMSGate-Signature = HMAC-SHA256(secret, X-SMSGate-Timestamp + "\n" + body)`.
+
+## Development
+
+`tests/run.sh` runs the router daemon (with a simulated modem) against the PHP server (SQLite) and a fake Telegram API. It checks forwarding, deletion after storage, rules, multipart joining, server jobs in pull and push mode, signature and replay checks, and the bot commands.
+
+```sh
+UCODE_LIB=/usr/local/lib/ucode tests/run.sh
+```
+
+`tests/luci/harness.py` serves the LuCI pages on a PC, backed by the same simulated modem.
+
+Packages are built with the OpenWrt SDK on GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
+
+## License
+
+GPL-2.0-only. Copyright © 2026 Masud Rana.

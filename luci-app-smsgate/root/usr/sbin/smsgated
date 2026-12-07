@@ -1,0 +1,441 @@
+#!/usr/bin/ucode
+// SMS Gateway for OpenWrt - background service
+// Copyright (C) 2026 Masud Rana
+// SPDX-License-Identifier: GPL-2.0-only
+//
+//   smsgated main       watch the modem, forward SMS, run server jobs, watch calls
+//   smsgated telegram   Telegram bot (long polling)
+//   smsgated once       run one inbox pass and exit (for testing)
+
+'use strict';
+
+import * as fs from 'fs';
+import * as sg from 'smsgate.common';
+import * as srv from 'smsgate.server';
+import * as tg from 'smsgate.telegram';
+import { cursor } from 'uci';
+
+const STATE = () => sg.PERSIST + '/state.json';
+
+function load_state() {
+	let st = sg.read_json(STATE(), null);
+	return (type(st?.seen) == 'object') ? st : { seen: {} };
+}
+
+/* ------------------------------------------------------------------ */
+/* incoming SMS                                                        */
+/* ------------------------------------------------------------------ */
+
+function delete_msg(C, m, s) {
+	let r = sg.sms_delete(C, m.indexes);
+	if (r.ok) {
+		s.done = true;
+		sg.hist_update(C, { uid: m.uid }, { on_modem: false });
+	}
+	else
+		sg.event('error', `Could not delete SMS from ${m.sender} (indexes ${join(',', r.failed)})`);
+	return r.ok;
+}
+
+function process_inbox(C, st) {
+	let msgs;
+	try {
+		msgs = sg.sms_list(C);
+		sg.status_set({ modem_ok_at: time(), modem_error: null });
+	}
+	catch (e) {
+		sg.status_set({ modem_error: `${e}`, modem_error_at: time() });
+		return false;
+	}
+
+	let t = time(), changed = false, batch = [], present = {}, by_uid = {}, decisions = {};
+
+	for (let m in msgs) {
+		present[m.uid] = true;
+		by_uid[m.uid] = m;
+
+		let s = st.seen[m.uid];
+		if (!s) {
+			s = st.seen[m.uid] = { first: t };
+			changed = true;
+		}
+		if (s.gone) {
+			delete s.gone;
+			changed = true;
+		}
+
+		/* already handled, but delete failed earlier: retry */
+		if (s.done) {
+			if (delete_msg(C, m, s)) changed = true;
+			continue;
+		}
+
+		/* wait for the remaining parts of a long SMS */
+		if (m.partial && t - s.first < C.partial_wait)
+			continue;
+
+		let d = sg.apply_rules(C, m);
+		decisions[m.uid] = d;
+
+		if (!s.logged) {
+			s.logged = true;
+			changed = true;
+			sg.hist_add(C, {
+				type: 'in', uid: m.uid, peer: m.sender, text: m.text, sms_ts: m.ts,
+				partial: m.partial, rules: d.matched, on_modem: true,
+				server: (C.server.enabled && d.server) ? 'pending' : null
+			});
+			sg.event('sms_in', `SMS from ${m.sender}${length(d.matched) ? ' (rules: ' + join(', ', d.matched) + ')' : ''}`);
+			/* at most one auto-reply per number per hour, so two gateways can't loop */
+			if (length(d.replies) && sg.valid_number(m.sender)) {
+				let rl = sg.read_json(sg.RUN + '/autoreply.json', {});
+				for (let k, v in rl)
+					if (t - v > 3600) delete rl[k];
+				if (!rl[m.sender]) {
+					rl[m.sender] = t;
+					sg.write_json(sg.RUN + '/autoreply.json', rl);
+					for (let reply in d.replies)
+						sg.sms_send(C, m.sender, reply, 'autoreply');
+				}
+			}
+		}
+
+		if (d.delete) {
+			if (delete_msg(C, m, s)) changed = true;
+			continue;
+		}
+
+		if (C.telegram.enabled && C.telegram.notify_sms && d.telegram && !s.tg) {
+			if (tg.notify_sms(C, m)) {
+				s.tg = true;
+				changed = true;
+				sg.hist_update(C, { uid: m.uid }, { telegram: true });
+			}
+		}
+
+		let via_server = C.server.enabled && d.server;
+		if (via_server && !s.srv)
+			push(batch, m);
+
+		if (!via_server && C.telegram.delete_after_notify && s.tg && !d.keep)
+			if (delete_msg(C, m, s)) changed = true;
+	}
+
+	if (length(batch)) {
+		let r = srv.inbound(C, batch);
+		if (r.ok) {
+			for (let uid in r.stored) {
+				let m = by_uid[uid], s = st.seen[uid];
+				if (!m || !s)
+					continue;
+				s.srv = true;
+				changed = true;
+				sg.hist_update(C, { uid }, { server: 'stored' });
+				if (C.server.delete_on_ok && !decisions[uid]?.keep)
+					delete_msg(C, m, s);
+			}
+			sg.event('server', `Forwarded ${length(r.stored)} of ${length(batch)} SMS to the server`);
+		}
+		else {
+			for (let m in batch)
+				sg.hist_update(C, { uid: m.uid }, { server: 'retrying' });
+			sg.event('error', `Server forwarding failed: ${r.error}`);
+		}
+	}
+
+	/* forget messages that left the modem more than a day ago */
+	for (let uid, s in st.seen) {
+		if (present[uid])
+			continue;
+		if (!s.gone) {
+			s.gone = t;
+			changed = true;
+		}
+		else if (t - s.gone > 86400) {
+			delete st.seen[uid];
+			changed = true;
+		}
+	}
+
+	if (changed)
+		sg.write_json(STATE(), st);
+
+	sg.status_set({ last_poll: t, on_modem: length(msgs) });
+	return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* incoming calls                                                      */
+/* ------------------------------------------------------------------ */
+
+let rings = {};
+
+function watch_calls(C) {
+	let t = time();
+	for (let c in sg.call_list(C)) {
+		if (c.dir != 'in' || (c.state != 'incoming' && c.state != 'waiting'))
+			continue;
+		let key = c.number || 'unknown';
+		if (rings[key] && t - rings[key] < 90)
+			continue;
+		rings[key] = t;
+
+		sg.hist_add(C, { type: 'call', dir: 'in', peer: c.number, status: C.calls.auto_reject ? 'rejected' : 'ringing' });
+		sg.event('call', `Incoming call from ${key}`);
+		if (C.telegram.enabled && C.telegram.notify_calls)
+			tg.notify_call(C, c.number);
+		if (C.server.enabled)
+			srv.send_events(C, [ { type: 'call', from: c.number, at: sg.iso(t) } ]);
+		if (C.calls.auto_reject)
+			sg.call_hangup(C);
+	}
+	for (let k, v in rings)
+		if (t - v > 600)
+			delete rings[k];
+}
+
+/* ------------------------------------------------------------------ */
+/* jobs from the server (pull mode)                                    */
+/* ------------------------------------------------------------------ */
+
+let cached_status = null, cached_at = 0;
+
+function pull_jobs(C) {
+	if (!cached_status || time() - cached_at > 120) {
+		try { cached_status = sg.modem_status(C); } catch (e) { cached_status = { ok: false }; }
+		cached_at = time();
+	}
+	let r = srv.poll(C, cached_status);
+	if (!r.ok)
+		return;
+	let results = [];
+	for (let job in r.jobs) {
+		let res = srv.run_job(C, job);
+		push(results, res);
+		sg.event('server', `Job ${job.id} (${job.type}) ${res.ok ? 'done' : 'failed: ' + res.error}`);
+	}
+	if (length(results))
+		srv.results(C, results);
+}
+
+/* ------------------------------------------------------------------ */
+/* main loops                                                          */
+/* ------------------------------------------------------------------ */
+
+function main_loop(once) {
+	sg.ensure_dirs();
+	sg.status_set({ started: time(), version: sg.VERSION });
+	sg.event('service', `SMS gateway ${sg.VERSION} started`);
+
+	let st = load_state(), last_pull = 0, last_err = null;
+
+	while (true) {
+		let C = sg.config();
+
+		if (C.enabled) {
+			try {
+				process_inbox(C, st);
+				if (C.calls.watch)
+					watch_calls(C);
+				if (C.server.enabled && C.server.mode != 'push' &&
+				    time() - last_pull >= C.server.pull_interval) {
+					last_pull = time();
+					pull_jobs(C);
+				}
+				last_err = null;
+			}
+			catch (e) {
+				let msg = `${e}`;
+				if (msg != last_err)
+					sg.event('error', msg);
+				last_err = msg;
+			}
+		}
+
+		if (once)
+			break;
+		sleep((C.enabled ? C.poll_interval : 30) * 1000);
+	}
+}
+
+function telegram_loop() {
+	sg.ensure_dirs();
+	let offset_file = sg.RUN + '/tg_offset';
+	let offset = int(fs.readfile(offset_file) ?? '0') || null;
+	let commands_set = false, last_err = null;
+
+	while (true) {
+		let C = sg.config();
+		if (!C.enabled || !C.telegram.enabled) {
+			sleep(15000);
+			continue;
+		}
+		if (!commands_set) {
+			commands_set = tg.set_commands(C).ok;
+		}
+
+		let r = tg.get_updates(C, offset, 50);
+		if (!r.ok) {
+			if (r.error != last_err)
+				sg.event('error', `Telegram: ${r.error}`);
+			last_err = r.error;
+			sg.status_set({ telegram_error: r.error, telegram_error_at: time() });
+			sleep(15000);
+			continue;
+		}
+		last_err = null;
+		sg.status_set({ telegram_ok_at: time(), telegram_error: null });
+
+		for (let u in r.result) {
+			offset = u.update_id + 1;
+			fs.writefile(offset_file, `${offset}`);
+			try {
+				tg.handle_update(C, u);
+			}
+			catch (e) {
+				sg.event('error', `Telegram command failed: ${e}`);
+			}
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* rpc helper (called asynchronously by the rpcd plugin)               */
+/* ------------------------------------------------------------------ */
+
+function find_by_uids(C, uids) {
+	let want = {}, idx = [], found = [];
+	for (let u in (type(uids) == 'array' ? uids : [])) want[u] = true;
+	if (!length(want))
+		return { idx, found };
+	for (let m in sg.sms_list(C))
+		if (want[m.uid]) {
+			push(found, m.uid);
+			for (let i in m.indexes) push(idx, i);
+		}
+	return { idx, found };
+}
+
+function rpc(method, a) {
+	let C = sg.config();
+	a ??= {};
+	switch (method) {
+	case 'status':
+		return {
+			modem: sg.modem_status(C),
+			daemon: sg.status_get(),
+			version: sg.VERSION,
+			server: { enabled: C.server.enabled, mode: C.server.mode },
+			telegram: { enabled: C.telegram.enabled, chats: length(C.telegram.chats) }
+		};
+	case 'list': {
+		let inbox = [], err = null;
+		try { inbox = sg.sms_list(C); } catch (e) { err = `${e}`; }
+		return { inbox, history: filter(sg.hist_list(C), (h) => !h.hidden), error: err };
+	}
+	case 'send':
+		return sg.sms_send(C, a.to, a.text, 'ui');
+	case 'delete': {
+		let f = find_by_uids(C, a.uids);
+		let r = sg.sms_delete(C, f.idx);
+		for (let u in f.found)
+			sg.hist_update(C, { uid: u }, { on_modem: false });
+		if (a.forget)
+			for (let u in (a.uids ?? []))
+				sg.hist_update(C, { uid: u }, { hidden: true });
+		/* history-only entries (sent messages, USSD, calls) are hidden by id */
+		for (let id in (type(a.ids) == 'array' ? a.ids : []))
+			sg.hist_update(C, { id }, { hidden: true });
+		return { ok: r.ok, deleted: f.found };
+	}
+	case 'ussd':
+		return sg.ussd(C, a.code, 'ui');
+	case 'ussd_cancel':
+		return sg.ussd_cancel(C);
+	case 'dial':
+		return sg.call_dial(C, a.number, a.seconds, 'ui');
+	case 'hangup':
+		return sg.call_hangup(C);
+	case 'calls':
+		return { current: sg.call_list(C), history: filter(sg.hist_list(C), (h) => h.type == 'call') };
+	case 'at': {
+		if (type(a.cmd) != 'string' || !match(a.cmd, /^AT/i) || length(a.cmd) > 200)
+			return { ok: false, error: 'command must start with AT' };
+		return sg.at(C, a.cmd, 15);
+	}
+	case 'test_server':
+		return srv.test(C);
+	case 'test_telegram':
+		return tg.test(C);
+	default:
+		return { ok: false, error: `unknown method ${method}` };
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* keep the push API listener and firewall rule in sync with config   */
+/* ------------------------------------------------------------------ */
+
+
+function sync_push() {
+	let C = sg.config();
+	let want = C.enabled && C.server.enabled && (C.server.mode == 'push' || C.server.mode == 'both');
+	let port = `${C.server.push_port}`;
+	let c = cursor(), changed_u = false, changed_f = false;
+
+	let cur = c.get_all('uhttpd', 'smsgate');
+	if (want) {
+		let listen = [ `0.0.0.0:${port}`, `[::]:${port}` ];
+		if (!cur || sprintf('%J', cur.listen_http) != sprintf('%J', listen)) {
+			c.set('uhttpd', 'smsgate', 'uhttpd');
+			c.set('uhttpd', 'smsgate', 'listen_http', listen);
+			c.set('uhttpd', 'smsgate', 'home', '/www/smsgate-api');
+			c.set('uhttpd', 'smsgate', 'cgi_prefix', '/cgi-bin');
+			c.set('uhttpd', 'smsgate', 'script_timeout', '60');
+			c.set('uhttpd', 'smsgate', 'max_requests', '3');
+			c.set('uhttpd', 'smsgate', 'no_dirlists', '1');
+			c.set('uhttpd', 'smsgate', 'rfc1918_filter', '0');
+			changed_u = true;
+		}
+		let fr = c.get_all('firewall', 'smsgate_push');
+		if (!fr || fr.dest_port != port) {
+			c.set('firewall', 'smsgate_push', 'rule');
+			c.set('firewall', 'smsgate_push', 'name', 'Allow-SMSGate-API');
+			c.set('firewall', 'smsgate_push', 'src', 'wan');
+			c.set('firewall', 'smsgate_push', 'proto', 'tcp');
+			c.set('firewall', 'smsgate_push', 'dest_port', port);
+			c.set('firewall', 'smsgate_push', 'target', 'ACCEPT');
+			changed_f = true;
+		}
+	}
+	else {
+		if (cur) { c.delete('uhttpd', 'smsgate'); changed_u = true; }
+		if (c.get_all('firewall', 'smsgate_push')) { c.delete('firewall', 'smsgate_push'); changed_f = true; }
+	}
+	if (changed_u) { c.commit('uhttpd'); system('/etc/init.d/uhttpd reload >/dev/null 2>&1'); }
+	if (changed_f) { c.commit('firewall'); system('/etc/init.d/firewall reload >/dev/null 2>&1'); }
+	return { push: want, port };
+}
+
+switch (ARGV[0] ?? 'main') {
+case 'rpc': {
+	let args = {};
+	try { args = json(ARGV[2] ?? '{}'); } catch (e) {}
+	let res;
+	try { res = rpc(ARGV[1], args); }
+	catch (e) { res = { ok: false, error: `${e}` }; }
+	print(sprintf('%J\n', res));
+	break;
+}
+case 'sync':
+	print(sprintf('%J\n', sync_push()));
+	break;
+case 'telegram':
+	telegram_loop();
+	break;
+case 'once':
+	main_loop(true);
+	break;
+default:
+	main_loop(false);
+}

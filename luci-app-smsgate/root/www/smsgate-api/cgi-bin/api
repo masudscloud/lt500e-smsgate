@@ -1,0 +1,83 @@
+#!/usr/bin/ucode
+// SMS Gateway for OpenWrt - push API (server -> router)
+// Copyright (C) 2026 Masud Rana
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// Served by a dedicated uhttpd instance (default port 8765) that is only
+// enabled when the server mode is "push" or "both". Requests must carry the
+// same HMAC signature headers the router uses towards the server.
+
+'use strict';
+
+import * as fs from 'fs';
+import * as sg from 'smsgate.common';
+import * as srv from 'smsgate.server';
+
+function reply(code, obj) {
+	print(`Status: ${code}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n`);
+	print(sprintf('%J\n', obj));
+	exit(0);
+}
+
+let C = sg.config();
+if (!C.enabled || !C.server.enabled || (C.server.mode != 'push' && C.server.mode != 'both'))
+	reply(403, { ok: false, error: 'push API disabled' });
+
+if (getenv('REQUEST_METHOD') != 'POST')
+	reply(405, { ok: false, error: 'POST only' });
+
+let len = int(getenv('CONTENT_LENGTH') ?? '0');
+if (len <= 0 || len > 65536)
+	reply(413, { ok: false, error: 'bad body size' });
+
+let body = fs.stdin.read(len) ?? '';
+let dev = getenv('HTTP_X_DEVICE_ID') ?? '';
+let ts = int(getenv('HTTP_X_TIMESTAMP') ?? '0');
+let sig = lc(getenv('HTTP_X_SIGNATURE') ?? '');
+
+if (dev != C.server.device_id || !C.server.secret)
+	reply(401, { ok: false, error: 'unknown device' });
+let skew = time() - ts;
+if (skew > 300 || skew < -300)
+	reply(401, { ok: false, error: 'timestamp out of range - check clocks' });
+if (!sg.safe_equal(sig, srv.sign(C.server.secret, ts, body)))
+	reply(401, { ok: false, error: 'bad signature' });
+
+/* replay protection: remember signatures for 10 minutes */
+let nf = sg.RUN + '/nonces.json';
+let seen = sg.read_json(nf, {});
+for (let k, v in seen)
+	if (time() - v > 600)
+		delete seen[k];
+if (seen[sig])
+	reply(409, { ok: false, error: 'replayed request' });
+seen[sig] = time();
+sg.write_json(nf, seen);
+
+let req;
+try { req = json(body); } catch (e) { reply(400, { ok: false, error: 'invalid JSON' }); }
+
+let a = req?.action;
+let res;
+switch (a) {
+case 'ping':
+	res = { ok: true, pong: time(), version: sg.VERSION };
+	break;
+case 'status':
+	res = { ok: true, modem: sg.modem_status(C) };
+	break;
+case 'inbox': {
+	let L = [];
+	try { L = sg.sms_list(C); } catch (e) { reply(500, { ok: false, error: `${e}` }); }
+	res = { ok: true, messages: L };
+	break;
+}
+case 'job':
+	res = srv.run_job(C, req.job);
+	break;
+default:
+	reply(400, { ok: false, error: 'unknown action' });
+}
+
+sg.event('server', `Push request: ${a}${req.job ? ' ' + req.job.type : ''} -> ${res.ok ? 'ok' : res.error}`);
+reply(200, res);

@@ -1,0 +1,38 @@
+{
+	"admin/modem": {
+		"title": "Modem",
+		"order": 45,
+		"action": { "type": "firstchild" }
+	},
+	"admin/modem/smsgate": {
+		"title": "SMS & USSD",
+		"order": 10,
+		"action": { "type": "alias", "path": "admin/modem/smsgate/messages" },
+		"depends": { "acl": [ "luci-app-smsgate" ] }
+	},
+	"admin/modem/smsgate/messages": {
+		"title": "Messages",
+		"order": 10,
+		"action": { "type": "view", "path": "smsgate/messages" }
+	},
+	"admin/modem/smsgate/ussd": {
+		"title": "USSD",
+		"order": 20,
+		"action": { "type": "view", "path": "smsgate/ussd" }
+	},
+	"admin/modem/smsgate/calls": {
+		"title": "Calls",
+		"order": 30,
+		"action": { "type": "view", "path": "smsgate/calls" }
+	},
+	"admin/modem/smsgate/activity": {
+		"title": "Activity",
+		"order": 40,
+		"action": { "type": "view", "path": "smsgate/activity" }
+	},
+	"admin/modem/smsgate/settings": {
+		"title": "Settings",
+		"order": 50,
+		"action": { "type": "view", "path": "smsgate/settings" }
+	}
+}
