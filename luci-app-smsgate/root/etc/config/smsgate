@@ -24,15 +24,9 @@ config telegram 'telegram'
 	option enabled '0'
 	option token ''
 	option notify_sms '1'
-	option notify_calls '1'
 	option notify_errors '1'
 	option delete_after_notify '0'
 	option api_base 'https://api.telegram.org'
-
-config calls 'calls'
-	option watch '1'
-	option auto_reject '0'
-	option ring_seconds '15'
 
 config preset
 	option name 'Balance'

@@ -3,13 +3,13 @@
 		"description": "Grant access to the SMS & USSD gateway",
 		"read": {
 			"ubus": {
-				"smsgate": [ "status", "list", "calls", "events" ]
+				"smsgate": [ "status", "list", "events" ]
 			},
 			"uci": [ "smsgate" ]
 		},
 		"write": {
 			"ubus": {
-				"smsgate": [ "send", "delete", "ussd", "ussd_cancel", "dial", "hangup", "at",
+				"smsgate": [ "send", "delete", "ussd", "ussd_cancel", "at",
 				             "test_server", "test_telegram", "history_clear", "events_clear" ]
 			},
 			"uci": [ "smsgate" ]

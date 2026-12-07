@@ -13,7 +13,7 @@ if (PHP_SAPI !== 'cli' && basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basena
 	exit;
 }
 
-const SG_VERSION = '1.0.0';
+const SG_VERSION = '1.0.1';
 
 function sg_config(): array
 {
@@ -244,9 +244,9 @@ function job_create(string $device_id, string $type, ?string $target, ?string $b
 	if (!$dev)
 		return ['ok' => false, 'error' => 'unknown device'];
 
-	if (in_array($type, ['sms', 'call'], true))
+	if ($type === 'sms')
 		$target = normalize_number($target);
-	if (in_array($type, ['sms', 'call'], true) && !valid_number((string)$target))
+	if ($type === 'sms' && !valid_number((string)$target))
 		return ['ok' => false, 'error' => 'invalid phone number'];
 	if ($type === 'sms' && trim((string)$body) === '')
 		return ['ok' => false, 'error' => 'empty message'];
@@ -254,7 +254,7 @@ function job_create(string $device_id, string $type, ?string $target, ?string $b
 		return ['ok' => false, 'error' => 'message too long'];
 	if ($type === 'ussd' && !valid_ussd((string)$target))
 		return ['ok' => false, 'error' => 'invalid USSD code'];
-	if (!in_array($type, ['sms', 'ussd', 'ussd_cancel', 'call'], true))
+	if (!in_array($type, ['sms', 'ussd', 'ussd_cancel'], true))
 		return ['ok' => false, 'error' => 'unknown job type'];
 
 	db()->prepare('INSERT INTO sg_jobs (device_id, type, target, body, status, source, app_ref, created_at)
@@ -285,7 +285,6 @@ function job_wire(array $j): array
 	$w = ['id' => (int)$j['id'], 'type' => $j['type']];
 	if ($j['type'] === 'sms') { $w['to'] = $j['target']; $w['text'] = $j['body']; }
 	if ($j['type'] === 'ussd') { $w['code'] = $j['target']; }
-	if ($j['type'] === 'call') { $w['to'] = $j['target']; $w['seconds'] = (int)($j['body'] ?: 15); }
 	return $w;
 }
 

@@ -210,10 +210,6 @@ return view.extend({
 				E('div', { 'class': 'sg-title' }, t.peer),
 				E('div', { 'class': 'sg-tiny sg-muted' }, _('%d messages').format(t.items.length))
 			]),
-			reply ? E('button', {
-				'class': 'btn cbi-button', 'title': _('Ring this number'),
-				'click': ev => this.ring(ev.currentTarget, t.peer)
-			}, '📞') : '',
 			E('button', {
 				'class': 'btn cbi-button cbi-button-remove', 'title': _('Delete conversation'),
 				'click': () => this.remove(t.items, true)
@@ -313,15 +309,6 @@ return view.extend({
 			if (r.parts > 1)
 				sg.toast(_('Sent as %d parts').format(r.parts));
 			return this.refresh().then(() => this.open(peerKey(to)));
-		});
-	},
-
-	ring: function(btn, number) {
-		sg.busy(btn, true, '');
-		return sg.run(sg.api.dial(number, null)).then(r => {
-			sg.busy(btn, false);
-			if (r)
-				sg.toast(_('Ringing %s for %d seconds').format(number, r.seconds));
 		});
 	},
 

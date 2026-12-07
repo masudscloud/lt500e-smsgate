@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Masud Rana
 // SPDX-License-Identifier: GPL-2.0-only
 //
-//   smsgated main       watch the modem, forward SMS, run server jobs, watch calls
+//   smsgated main       watch the modem, forward SMS, run server jobs
 //   smsgated telegram   Telegram bot (long polling)
 //   smsgated once       run one inbox pass and exit (for testing)
 
@@ -165,36 +165,6 @@ function process_inbox(C, st) {
 }
 
 /* ------------------------------------------------------------------ */
-/* incoming calls                                                      */
-/* ------------------------------------------------------------------ */
-
-let rings = {};
-
-function watch_calls(C) {
-	let t = time();
-	for (let c in sg.call_list(C)) {
-		if (c.dir != 'in' || (c.state != 'incoming' && c.state != 'waiting'))
-			continue;
-		let key = c.number || 'unknown';
-		if (rings[key] && t - rings[key] < 90)
-			continue;
-		rings[key] = t;
-
-		sg.hist_add(C, { type: 'call', dir: 'in', peer: c.number, status: C.calls.auto_reject ? 'rejected' : 'ringing' });
-		sg.event('call', `Incoming call from ${key}`);
-		if (C.telegram.enabled && C.telegram.notify_calls)
-			tg.notify_call(C, c.number);
-		if (C.server.enabled)
-			srv.send_events(C, [ { type: 'call', from: c.number, at: sg.iso(t) } ]);
-		if (C.calls.auto_reject)
-			sg.call_hangup(C);
-	}
-	for (let k, v in rings)
-		if (t - v > 600)
-			delete rings[k];
-}
-
-/* ------------------------------------------------------------------ */
 /* jobs from the server (pull mode)                                    */
 /* ------------------------------------------------------------------ */
 
@@ -235,8 +205,6 @@ function main_loop(once) {
 		if (C.enabled) {
 			try {
 				process_inbox(C, st);
-				if (C.calls.watch)
-					watch_calls(C);
 				if (C.server.enabled && C.server.mode != 'push' &&
 				    time() - last_pull >= C.server.pull_interval) {
 					last_pull = time();
@@ -343,7 +311,7 @@ function rpc(method, a) {
 		if (a.forget)
 			for (let u in (a.uids ?? []))
 				sg.hist_update(C, { uid: u }, { hidden: true });
-		/* history-only entries (sent messages, USSD, calls) are hidden by id */
+		/* history-only entries (sent messages, USSD) are hidden by id */
 		for (let id in (type(a.ids) == 'array' ? a.ids : []))
 			sg.hist_update(C, { id }, { hidden: true });
 		return { ok: r.ok, deleted: f.found };
@@ -352,12 +320,6 @@ function rpc(method, a) {
 		return sg.ussd(C, a.code, 'ui');
 	case 'ussd_cancel':
 		return sg.ussd_cancel(C);
-	case 'dial':
-		return sg.call_dial(C, a.number, a.seconds, 'ui');
-	case 'hangup':
-		return sg.call_hangup(C);
-	case 'calls':
-		return { current: sg.call_list(C), history: filter(sg.hist_list(C), (h) => h.type == 'call') };
 	case 'at': {
 		if (type(a.cmd) != 'string' || !match(a.cmd, /^AT/i) || length(a.cmd) > 200)
 			return { ok: false, error: 'command must start with AT' };

@@ -12,7 +12,6 @@
 const KINDS = {
 	sms_in:   [ '📩', _('SMS received') ],
 	sms_out:  [ '📤', _('SMS sent') ],
-	call:     [ '📞', _('Calls') ],
 	server:   [ '☁︎', _('Server') ],
 	telegram: [ '✈', 'Telegram' ],
 	service:  [ '⚙', _('Service') ],
@@ -117,7 +116,7 @@ return view.extend({
 						_('All entries below will be removed.'),
 						() => sg.run(sg.api.eventsClear(), _('Activity log cleared')).then(() => this.refresh())) }, _('Clear log')),
 					E('button', { 'class': 'btn cbi-button', 'click': () => this.confirm(_('Clear message history?'),
-						_('Sent messages, USSD and call history kept by the router will be removed. Messages still on the SIM stay there.'),
+						_('Sent messages and USSD history kept by the router will be removed. Messages still on the SIM stay there.'),
 						() => sg.run(sg.api.historyClear(), _('History cleared'))) }, _('Clear history'))
 				])
 			]),

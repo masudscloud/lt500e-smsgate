@@ -87,14 +87,13 @@ return view.extend({
 		let m, s, o;
 
 		m = new form.Map('smsgate', _('SMS Gateway settings'),
-			_('Read and send SMS, run USSD codes and ring numbers with the built-in LTE modem. Incoming messages can be forwarded to your own server and to Telegram.'));
+			_('Read and send SMS and run USSD codes with the built-in LTE modem. Incoming messages can be forwarded to your own server and to Telegram.'));
 
 		s = m.section(form.NamedSection, 'main', 'smsgate');
 		s.addremove = false;
 		s.tab('general', _('General'));
 		s.tab('server', _('Server API'));
 		s.tab('telegram', _('Telegram bot'));
-		s.tab('calls', _('Calls'));
 		s.tab('advanced', _('Advanced'));
 
 		/* ---- general ---- */
@@ -114,14 +113,14 @@ return view.extend({
 		o.placeholder = '15';
 
 		o = s.taboption('general', form.Flag, 'history_persist', _('Keep history after reboot'),
-			_('Stores sent messages and call history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
+			_('Stores sent messages and USSD history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
 		o.default = '0';
 
 		/* ---- server ---- */
 		o = s.taboption('server', form.DummyValue, '_server_help');
 		o.rawhtml = true;
 		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
-			_('Every received SMS is sent to your server. When the server confirms it is stored, the message is deleted from the SIM to free space. Your server can also queue SMS, USSD and call jobs for the router.') +
+			_('Every received SMS is sent to your server. When the server confirms it is stored, the message is deleted from the SIM to free space. Your server can also send SMS and USSD jobs to the router.') +
 			'</div>';
 
 		o = s.taboption('server', form.Flag, 'srv_enabled', _('Enable server sync'));
@@ -206,7 +205,7 @@ return view.extend({
 		o = s.taboption('telegram', form.DummyValue, '_tg_help');
 		o.rawhtml = true;
 		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
-			_('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send, dial USSD and ring numbers from your phone.') +
+			_('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send and dial USSD from your phone.') +
 			'</div>';
 
 		o = s.taboption('telegram', form.Flag, 'tg_enabled', _('Enable Telegram bot'));
@@ -235,11 +234,6 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.taboption('telegram', form.Flag, 'notify_calls', _('Tell me about incoming calls'));
-		o.ucisection = 'telegram';
-		o.default = '1';
-		o.rmempty = false;
-
 		o = s.taboption('telegram', form.Flag, 'notify_errors', _('Tell me about problems'),
 			_('For example when the server cannot be reached.'));
 		o.ucisection = 'telegram';
@@ -257,23 +251,6 @@ return view.extend({
 		o.renderWidget = this.testButton(_('Send test message'), () => sg.api.testTelegram(),
 			r => (r.bot ? '@' + r.bot + ' - ' : '') + (r.warning ?? _('test message sent')));
 
-		/* ---- calls ---- */
-		o = s.taboption('calls', form.Flag, 'watch', _('Watch incoming calls'),
-			_('Logs incoming calls and notifies Telegram and your server.'));
-		o.ucisection = 'calls';
-		o.default = '1';
-		o.rmempty = false;
-
-		o = s.taboption('calls', form.Flag, 'auto_reject', _('Reject incoming calls'),
-			_('Hang up automatically after logging the caller. The router cannot answer calls with audio.'));
-		o.ucisection = 'calls';
-		o.default = '0';
-
-		o = s.taboption('calls', form.Value, 'ring_seconds', _('Default ring time'), _('seconds before an outgoing call is hung up'));
-		o.ucisection = 'calls';
-		o.datatype = 'range(3,120)';
-		o.placeholder = '15';
-
 		/* ---- advanced ---- */
 		o = s.taboption('advanced', form.ListValue, 'storage', _('SMS storage'),
 			_('Where the modem keeps messages. "Automatic" uses the modem default.'));
@@ -287,7 +264,7 @@ return view.extend({
 		o.datatype = 'range(30,86400)';
 		o.placeholder = '300';
 
-		o = s.taboption('advanced', form.Value, 'history_size', _('History size'), _('entries kept for sent messages, USSD and calls'));
+		o = s.taboption('advanced', form.Value, 'history_size', _('History size'), _('entries kept for sent messages and USSD'));
 		o.datatype = 'range(50,5000)';
 		o.placeholder = '500';
 

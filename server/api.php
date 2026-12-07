@@ -8,7 +8,7 @@
  *    actions: ping, inbound, poll, result, event
  *
  * 2) App API     (Authorization: Bearer <api key>)
- *    actions: send, ussd, call, job, messages, devices
+ *    actions: send, ussd, job, messages, devices
  */
 
 declare(strict_types=1);
@@ -210,11 +210,6 @@ function app_api(): void
 		$r = job_create($dev['id'], 'ussd', (string)param('code', ''), null, 'api', param('ref'));
 		json_out($r['ok'] ? 200 : 400, $r);
 	}
-	case 'call': {
-		$dev = app_device();
-		$r = job_create($dev['id'], 'call', (string)param('to', ''), (string)(int)param('seconds', 15), 'api', param('ref'));
-		json_out($r['ok'] ? 200 : 400, $r);
-	}
 	case 'job': {
 		$j = job_get((int)param('id', 0));
 		if (!$j)
@@ -242,5 +237,5 @@ function app_api(): void
 		json_out(200, ['ok' => true, 'devices' => $out]);
 	}
 	}
-	json_out(400, ['ok' => false, 'error' => 'unknown action (send, ussd, call, job, messages, devices)']);
+	json_out(400, ['ok' => false, 'error' => 'unknown action (send, ussd, job, messages, devices)']);
 }

@@ -143,11 +143,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		$r = job_create($dev_id, $type, $type === 'ussd' ? trim((string)$_POST['code']) : null, null, 'dashboard');
 		json_out($r['ok'] ? 200 : 400, $r);
 
-	case 'call':
-		$r = job_create($dev_id, 'call', trim((string)$_POST['to']), (string)(int)($_POST['seconds'] ?? 15), 'dashboard');
-		flash($r['ok'] ? 'Ring request queued.' : 'Not queued: ' . $r['error'], $r['ok'] ? 'ok' : 'err');
-		go('calls');
-
 	case 'read_peer':
 		db()->prepare('UPDATE sg_messages SET is_read = 1 WHERE sender = ?')->execute([(string)$_POST['peer']]);
 		json_out(200, ['ok' => true]);
@@ -264,7 +259,6 @@ function layout_start(string $cur, string $title): void
 	<?= nav_item('dashboard', '🏠', 'Overview', $cur) ?>
 	<?= nav_item('inbox', '📥', 'Messages', $cur, $badge) ?>
 	<?= nav_item('ussd', '☎️', 'USSD', $cur) ?>
-	<?= nav_item('calls', '📞', 'Calls', $cur) ?>
 	<?= nav_item('jobs', '📤', 'Outbox', $cur) ?>
 	<?= nav_item('devices', '📶', 'Devices', $cur) ?>
 	<?= nav_item('api', '🔑', 'API & Webhook', $cur) ?>
@@ -407,7 +401,6 @@ case 'inbox': {
 		usort($all, function ($a, $b) { return strcmp($a[1], $b[1]); });
 		?>
 		<div class="row between thread-head" data-peer="<?= h($peer) ?>"><h2><?= h($peer) ?></h2>
-			<?php if (valid_number($peer)): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="a" value="call"><input type="hidden" name="to" value="<?= h($peer) ?>"><button class="btn ghost" title="Ring this number">📞 Ring</button></form><?php endif; ?>
 		</div>
 		<div class="bubbles">
 		<?php foreach ($all as [$dir, $ts, $m]): ?>
@@ -455,27 +448,6 @@ case 'ussd': {
 		<div class="pre"><?= h($r['text'] ?? $j['error'] ?? '') ?></div></div>
 	<?php endforeach; ?></div>
 	</div>
-	<?php layout_end();
-	break;
-}
-
-case 'calls': {
-	layout_start('calls', 'Calls');
-	?>
-	<div class="grid two">
-	<div class="card"><h2>Ring a number</h2>
-		<p class="muted small">The router can dial and hang up, but it has no microphone or speaker - use this for missed-call alerts.</p>
-		<form method="post" class="stack"><?= csrf_field() ?><input type="hidden" name="a" value="call">
-			<input name="to" placeholder="+8801XXXXXXXXX" required pattern="\+?[0-9]{3,20}">
-			<label class="row">Ring for <input name="seconds" type="number" value="15" min="3" max="120" class="narrow"> seconds</label>
-			<button class="btn primary">📞 Ring</button></form></div>
-	<div class="card"><h2>Incoming calls</h2>
-	<?php $rows = db()->query("SELECT * FROM sg_events WHERE type = 'call' ORDER BY id DESC LIMIT 30")->fetchAll();
-	if (!$rows) echo '<p class="muted">No incoming calls reported yet.</p>';
-	foreach ($rows as $e): $d = json_decode((string)$e['data'], true); ?>
-		<div class="mini-msg"><b><?= h($d['from'] ?? 'unknown') ?></b> <span class="muted small"><?= h(local_time($e['created_at'])) ?></span>
-		<?php if (valid_number((string)($d['from'] ?? ''))): ?> · <a href="?p=inbox&peer=<?= urlencode($d['from']) ?>">message</a><?php endif; ?></div>
-	<?php endforeach; ?></div></div>
 	<?php layout_end();
 	break;
 }
@@ -565,9 +537,6 @@ curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=job&id=JOB_ID"
 
 # new messages since a given id
 curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=messages&since_id=0&limit=50"
-
-# ring a number for 10 seconds
-curl -H "Authorization: Bearer KEY" -d action=call --data-urlencode "to=+8801XXXXXXXXX" -d seconds=10 <?= h($base) ?>
 
 # router status
 curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=devices"</code></pre>

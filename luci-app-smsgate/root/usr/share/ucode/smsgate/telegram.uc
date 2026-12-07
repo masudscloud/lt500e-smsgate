@@ -11,7 +11,7 @@ const CURL = getenv('SMSGATE_CURL') ?? 'curl';
 const SESS = () => sg.RUN + '/tg_sessions.json';
 
 const BTN_INBOX = '📥 Inbox', BTN_SEND = '✉️ Send SMS', BTN_USSD = '☎️ USSD',
-	BTN_STATUS = '📶 Status', BTN_CALL = '📞 Ring', BTN_HELP = '❓ Help';
+	BTN_STATUS = '📶 Status', BTN_HELP = '❓ Help';
 
 /* ------------------------------------------------------------------ */
 /* Bot API                                                             */
@@ -78,12 +78,6 @@ export function notify_sms(C, m) {
 	return notify_all(C, `${head}\n\n${m.text}`, kb);
 }
 
-export function notify_call(C, number) {
-	let kb = sg.valid_number(number)
-		? { inline_keyboard: [[ { text: '↩️ SMS', callback_data: `r:${number}` } ]] } : null;
-	return notify_all(C, `📞 Incoming call from ${number || 'unknown'}`, kb);
-}
-
 export function test(C) {
 	let me = api(C, 'getMe', {});
 	if (!me.ok)
@@ -101,8 +95,6 @@ export function set_commands(C) {
 		{ command: 'ussd', description: 'Dial USSD: /ussd <code>' },
 		{ command: 'cancel', description: 'Cancel USSD / current action' },
 		{ command: 'status', description: 'Signal, operator, storage' },
-		{ command: 'call', description: 'Ring a number: /call <number> [sec]' },
-		{ command: 'hangup', description: 'Hang up' },
 		{ command: 'id', description: 'Show this chat id' },
 		{ command: 'help', description: 'Help' }
 	] });
@@ -124,7 +116,7 @@ function menu() {
 		keyboard: [
 			[ { text: BTN_INBOX }, { text: BTN_SEND } ],
 			[ { text: BTN_USSD }, { text: BTN_STATUS } ],
-			[ { text: BTN_CALL }, { text: BTN_HELP } ]
+			[ { text: BTN_HELP } ]
 		],
 		resize_keyboard: true, is_persistent: true
 	};
@@ -230,8 +222,6 @@ function help_text() {
 		'/ussd – show USSD shortcuts',
 		'/cancel – cancel USSD session or current step',
 		'/status – signal, operator, storage',
-		'/call <number> [sec] – ring a number (no audio)',
-		'/hangup – hang up',
 		'/id – show this chat id',
 		'',
 		'Tip: use the buttons below, or tap ↩️ Reply under a message.'
@@ -283,19 +273,6 @@ function handle_command(C, chat, text) {
 		set_session(chat, null);
 		return send(C, chat, '✖️ Cancelled.', menu());
 
-	case 'call': {
-		let p = match(arg, /^(\+?[0-9]{3,20})(\s+([0-9]+))?$/);
-		if (!p) {
-			set_session(chat, { step: 'call_number' });
-			return send(C, chat, '📞 Number to ring:', { force_reply: true });
-		}
-		let r = sg.call_dial(C, p[1], p[3] ?? C.calls.ring_seconds, 'telegram');
-		return send(C, chat, r.ok ? `📞 Ringing ${p[1]} for ${r.seconds}s` : `❌ ${r.error}`, menu());
-	}
-
-	case 'hangup':
-		return send(C, chat, sg.call_hangup(C).ok ? '📴 Hung up' : '❌ Hang-up failed', menu());
-
 	default:
 		if (index(cmd, 'del_') == 0)
 			return delete_uid(C, chat, substr(cmd, 4));
@@ -322,7 +299,6 @@ function handle_text(C, chat, text) {
 	case BTN_SEND:   return handle_command(C, chat, '/send');
 	case BTN_USSD:   return handle_command(C, chat, '/ussd');
 	case BTN_STATUS: return handle_command(C, chat, '/status');
-	case BTN_CALL:   return handle_command(C, chat, '/call');
 	case BTN_HELP:   return handle_command(C, chat, '/help');
 	}
 
@@ -340,9 +316,6 @@ function handle_text(C, chat, text) {
 		return send(C, chat, `✍️ Text for ${trim(text)}:`, { force_reply: true });
 	case 'send_text':
 		return do_send(C, chat, s.number, text);
-	case 'call_number':
-		set_session(chat, null);
-		return handle_command(C, chat, `/call ${trim(text)}`);
 	}
 
 	if (sg.valid_ussd(trim(text)) && index(text, '#') >= 0)

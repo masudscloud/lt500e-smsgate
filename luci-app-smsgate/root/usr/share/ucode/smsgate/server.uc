@@ -117,9 +117,6 @@ export function run_job(C, job) {
 	case 'ussd_cancel':
 		res = sg.ussd_cancel(C);
 		return { id: job.id, ok: res.ok };
-	case 'call':
-		res = sg.call_dial(C, job.to, job.seconds, 'server');
-		return { id: job.id, ok: res.ok, error: res.error };
 	case 'delete':
 		res = sg.sms_delete(C, job.indexes ?? []);
 		return { id: job.id, ok: res.ok };

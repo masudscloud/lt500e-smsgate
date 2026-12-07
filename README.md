@@ -1,6 +1,6 @@
 # SMS Gateway for OpenWrt
 
-SMS, USSD and call control for OpenWrt routers with a built-in LTE modem, written for the **Cudy LT500E** (Quectel EC200A) running [OpenWrt for Cudy LT500E](https://github.com/masudscloud/OpenWRT-for-Cudy-LT500E). Includes a LuCI app on the router, a PHP/MySQL server you host yourself, and an optional Telegram bot.
+SMS and USSD control for OpenWrt routers with a built-in LTE modem, written for the **Cudy LT500E** (Quectel EC200A) running [OpenWrt for Cudy LT500E](https://github.com/masudscloud/OpenWRT-for-Cudy-LT500E). Includes a LuCI app on the router, a PHP/MySQL server you host yourself, and an optional Telegram bot.
 
 Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudscloud))
 
@@ -16,22 +16,21 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 - Chat-style inbox. Long messages are joined into one, and Bangla and other Unicode text works. You can search conversations, see unread counts and delete single messages or whole threads.
 - The compose box shows a live character and SMS-part counter (GSM-7 or Unicode).
 - USSD console with menu sessions: reply to operator menus, end a session, one-tap shortcuts and a history of recent codes.
-- Calls: ring a number for a set time and hang up. Incoming calls are logged and can be rejected automatically. There is no voice; the router has no audio path.
 - Status bar with SIM state, operator, network type, signal and SIM storage use.
 - Activity log, service status and an AT command console.
 
 **Server sync**
 - Every received SMS goes to your server. Once the server confirms it is stored, the router deletes it from the SIM.
-- Your server or app can send SMS, dial USSD (and get the reply) and ring numbers through the router.
+- Your server or app can send SMS and dial USSD (and get the reply) through the router.
 - Jobs reach the router in one of two ways. In **pull** mode the router checks the server every few seconds, which works behind carrier NAT. In **push** mode the server calls the router directly, which needs a public IP. **Both** uses push and falls back to pull.
 - Every request in both directions is signed with HMAC-SHA256 and carries a timestamp. The router rejects replayed requests.
 
 **Rules** for incoming SMS: match by sender pattern (`+8801*`, `*bKash*`) and/or text. Each rule can keep the message on the SIM, send it to the server only or Telegram only, auto-reply, ignore it, or delete it.
 
-**Telegram bot**: new SMS arrive with *Reply* and *Delete* buttons. The bot also has `/inbox`, guided `/send`, `/ussd` with menu replies and shortcut buttons, `/call`, `/hangup` and `/status`. Only the chat IDs you allow can use it.
+**Telegram bot**: new SMS arrive with *Reply* and *Delete* buttons. The bot also has `/inbox`, guided `/send`, `/ussd` with menu replies and shortcut buttons and `/status`. Only the chat IDs you allow can use it.
 
 **Server dashboard** (PHP 7.4+, MySQL/MariaDB)
-- Pages: messages, compose, USSD console, calls, outbox and job status, device status.
+- Pages: messages, compose, USSD console, outbox and job status, device status.
 - API keys for your own apps, and a signed webhook for every new SMS.
 
 ## Install on the router
@@ -88,9 +87,6 @@ curl -H "Authorization: Bearer KEY" -d action=send \
 # dial USSD, then read the job for the answer
 curl -H "Authorization: Bearer KEY" -d action=ussd --data-urlencode "code=*566#" https://example.com/smsgate/api.php
 curl -H "Authorization: Bearer KEY" "https://example.com/smsgate/api.php?action=job&id=JOB_ID"
-
-# ring a number for 10 seconds
-curl -H "Authorization: Bearer KEY" -d action=call --data-urlencode "to=+8801XXXXXXXXX" -d seconds=10 https://example.com/smsgate/api.php
 
 # messages received after a given id
 curl -H "Authorization: Bearer KEY" "https://example.com/smsgate/api.php?action=messages&since_id=0"

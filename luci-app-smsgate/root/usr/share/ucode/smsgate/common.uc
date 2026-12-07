@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { sha256 } from 'digest';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /* paths can be overridden from the environment for testing */
 const RUN_DIR = getenv('SMSGATE_RUN') ?? '/tmp/smsgate';
@@ -151,7 +151,6 @@ export function config() {
 	let m = c.get_all('smsgate', 'main') ?? {};
 	let s = c.get_all('smsgate', 'server') ?? {};
 	let t = c.get_all('smsgate', 'telegram') ?? {};
-	let k = c.get_all('smsgate', 'calls') ?? {};
 
 	let rules = [], presets = [];
 	c.foreach('smsgate', 'rule', (r) => {
@@ -199,15 +198,9 @@ export function config() {
 			token: t.token ?? '',
 			chats: filter(chats, (x) => x != null && x != ''),
 			notify_sms: bool(t.notify_sms, true),
-			notify_calls: bool(t.notify_calls, true),
 			notify_errors: bool(t.notify_errors, true),
 			delete_after_notify: bool(t.delete_after_notify, false),
 			api_base: t.api_base || 'https://api.telegram.org'
-		},
-		calls: {
-			watch: bool(k.watch, true),
-			auto_reject: bool(k.auto_reject, false),
-			ring_seconds: int_or(k.ring_seconds, 15)
 		},
 		rules,
 		presets
@@ -257,7 +250,7 @@ export function status_get() {
 }
 
 /* ------------------------------------------------------------------ */
-/* history (sent / received / ussd / calls)                            */
+/* history (sent / received / ussd)                            */
 /* ------------------------------------------------------------------ */
 
 function hist_path(C) {
@@ -499,53 +492,6 @@ export function ussd(C, code, source) {
 export function ussd_cancel(C) {
 	let r = at(C, 'AT+CUSD=2');
 	return { ok: r.ok };
-}
-
-/* ------------------------------------------------------------------ */
-/* calls                                                               */
-/* ------------------------------------------------------------------ */
-
-export function call_dial(C, number, seconds, source) {
-	if (!valid_number(number))
-		return { ok: false, error: 'invalid phone number' };
-	seconds = int_or(seconds, C.calls.ring_seconds);
-	if (seconds < 3) seconds = 3;
-	if (seconds > 120) seconds = 120;
-
-	let r = at(C, sprintf('ATD%s;', number), 15);
-	if (r.ok) {
-		/* hang up automatically in the background */
-		system(sprintf('(sleep %d; flock %s %s -d %s at ATH) >/dev/null 2>&1 &',
-			seconds, MODEM_LOCK, SMS_TOOL, shq(C.device)));
-	}
-	hist_add(C, { type: 'call', dir: 'out', peer: number, status: r.ok ? 'dialled' : 'failed', source: source ?? 'ui' });
-	event(r.ok ? 'call' : 'error', r.ok ? `Ringing ${number} for ${seconds}s` : `Dialling ${number} failed`);
-	return { ok: r.ok, seconds, error: r.ok ? null : (r.err || join(' ', r.lines)) };
-}
-
-export function call_hangup(C) {
-	let r = at(C, 'ATH');
-	return { ok: r.ok };
-}
-
-/* list current calls: [{ id, dir: 'in'|'out', state, number }] */
-export function call_list(C) {
-	let r = at(C, 'AT+CLCC');
-	let states = [ 'active', 'held', 'dialing', 'alerting', 'incoming', 'waiting' ];
-	let calls = [];
-	for (let l in r.lines) {
-		let m = match(l, /^\+CLCC: *([0-9]+),([01]),([0-9]),([0-9]),([01])(,"([^"]*)")?/);
-		if (!m)
-			continue;
-		push(calls, {
-			id: int(m[1]),
-			dir: m[2] == '1' ? 'in' : 'out',
-			state: states[int(m[3])] ?? m[3],
-			voice: m[4] == '0',
-			number: m[7] ?? ''
-		});
-	}
-	return calls;
 }
 
 /* ------------------------------------------------------------------ */

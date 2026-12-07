@@ -15,7 +15,6 @@ reset_env() {
  "main":{".type":"smsgate","enabled":"1","device":"/dev/ttyUSB1","poll_interval":"5","ussd_raw":"1","partial_wait":"300"},
  "server":{".type":"server","enabled":"0","url":"","device_id":"lt500e-test","secret":"s3cr3t","mode":"pull","pull_interval":"5","delete_on_ok":"1"},
  "telegram":{".type":"telegram","enabled":"0","token":"","chat_id":["111"],"notify_sms":"1","api_base":"http://127.0.0.1:8099/tg"},
- "calls":{".type":"calls","watch":"1","auto_reject":"0","ring_seconds":"3"},
  "p1":{".type":"preset","name":"Balance","code":"*566#"},
  "r1":{".type":"rule","name":"OTP stays","sender":"bKash","contains":"","action":"keep"},
  "r2":{".type":"rule","name":"Spam","sender":"*","contains":"lottery","action":"delete"}

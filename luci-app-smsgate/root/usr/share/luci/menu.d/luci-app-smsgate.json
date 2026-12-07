@@ -20,11 +20,6 @@
 		"order": 20,
 		"action": { "type": "view", "path": "smsgate/ussd" }
 	},
-	"admin/modem/smsgate/calls": {
-		"title": "Calls",
-		"order": 30,
-		"action": { "type": "view", "path": "smsgate/calls" }
-	},
 	"admin/modem/smsgate/activity": {
 		"title": "Activity",
 		"order": 40,
