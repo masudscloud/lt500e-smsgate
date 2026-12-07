@@ -237,7 +237,8 @@ function jobs_loop() {
 
 		if (!r.ok) {
 			fails++;
-			sleep(min(C.server.pull_interval * fails, 300) * 1000);
+			/* e.g. right after boot, before the clock is set or the internet is up */
+			sleep(min(C.server.pull_interval * fails, 60) * 1000);
 			continue;
 		}
 		fails = 0;
@@ -251,6 +252,11 @@ function jobs_loop() {
 /* main loops                                                          */
 /* ------------------------------------------------------------------ */
 
+function set_urc_port(C, port) {
+	let r = sg.at(C, sprintf('AT+QURCCFG="urcport","%s"', port));
+	return r.ok && !length(filter(r.lines, (l) => match(l, /ERROR/)));
+}
+
 function main_loop(once) {
 	sg.ensure_dirs();
 	sg.status_set({ started: time(), version: sg.VERSION });
@@ -261,7 +267,7 @@ function main_loop(once) {
 	}
 	sg.event('service', `SMS gateway ${sg.VERSION} started`);
 
-	let st = load_state(), last_err = null;
+	let st = load_state(), last_err = null, last_urc_check = time();
 
 	while (true) {
 		let C = sg.config();
@@ -269,6 +275,16 @@ function main_loop(once) {
 		if (C.enabled) {
 			try {
 				process_inbox(C, st);
+				/* the modem forgets where to send notices if it restarts on its own */
+				if (!once && C.instant_sms && time() - last_urc_check >= 600) {
+					last_urc_check = time();
+					let q = sg.at(C, 'AT+QURCCFG="urcport"');
+					if (q.ok && length(q.lines) && !length(filter(q.lines, (l) => index(l, 'usbmodem') >= 0))) {
+						set_urc_port(C, 'usbmodem');
+						sg.at(C, 'AT+CNMI=2,1,0,0,0');
+						sg.event('service', 'Modem notices were reset; moved them back to the notice port');
+					}
+				}
 				/* the "jobs" process polls the server; a one-shot run does it inline */
 				if (once && C.server.enabled && C.server.jobs && C.server.mode != 'push')
 					pull_jobs(C, 0);
@@ -304,17 +320,17 @@ function main_loop(once) {
  * their own (on the EC200A "usbmodem" = /dev/ttyUSB2) and listen there.
  * +CMTI wakes the main loop at once, +CUSD carries USSD replies.
  */
-function set_urc_port(C, port) {
-	let r = sg.at(C, sprintf('AT+QURCCFG="urcport","%s"', port));
-	return r.ok && !length(filter(r.lines, (l) => match(l, /ERROR/)));
-}
 
 function urc_loop() {
 	sg.ensure_dirs();
 	let C = sg.config();
 	fs.writefile(sg.RUN + '/urc.pid', fs.readlink('/proc/self') ?? '');
-	if (!set_urc_port(C, 'usbmodem'))
-		sg.event('error', 'The modem did not accept moving notices to the second port; instant SMS detection may not work');
+	/* after a reboot the modem may still be starting: keep trying */
+	for (let n = 0; !set_urc_port(C, 'usbmodem'); n++) {
+		if (n == 6)
+			sg.event('error', 'The modem is not answering yet; instant SMS detection will start when it does');
+		sleep(5000);
+	}
 	sg.at(C, 'AT+CNMI=2,1,0,0,0');
 	sg.event('service', `Instant SMS detection listening on ${C.urc_device}`);
 	sg.status_set({ urc_device: C.urc_device, urc_started: time() });
