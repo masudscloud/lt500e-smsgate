@@ -1,6 +1,7 @@
 /* SMS Gateway dashboard - Copyright (C) 2026 Masud Rana */
 :root{--bg:#f4f6fb;--card:#fff;--text:#1d2433;--muted:#6b7385;--line:#e3e7ef;--brand:#2f6df6;--brand2:#e9f0ff;--ok:#16a34a;--okbg:#e8f8ee;--err:#dc2626;--errbg:#fdecec;--wait:#b45309;--waitbg:#fff4e0;--in:#eef1f7;--out:#2f6df6;--r:14px;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08)}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1420;--card:#171d2b;--text:#e6e9f2;--muted:#94a0b8;--line:#263045;--brand:#5b8cff;--brand2:#1c2a4a;--okbg:#12301f;--errbg:#3a1717;--waitbg:#3a2c12;--in:#202838;--shadow:none}}
+:root[data-theme=dark]{--bg:#0f1420;--card:#171d2b;--text:#e6e9f2;--muted:#94a0b8;--line:#263045;--brand:#5b8cff;--brand2:#1c2a4a;--okbg:#12301f;--errbg:#3a1717;--waitbg:#3a2c12;--in:#202838;--shadow:none;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0f1420;--card:#171d2b;--text:#e6e9f2;--muted:#94a0b8;--line:#263045;--brand:#5b8cff;--brand2:#1c2a4a;--okbg:#12301f;--errbg:#3a1717;--waitbg:#3a2c12;--in:#202838;--shadow:none;color-scheme:dark}}
 *{box-sizing:border-box}html,body{margin:0}body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali",sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
 a{color:var(--brand);text-decoration:none}code{background:var(--brand2);padding:1px 6px;border-radius:6px;font-size:12.5px}pre{background:var(--in);padding:14px;border-radius:10px;overflow:auto;font-size:12.5px}pre code{background:none;padding:0}
 .side{width:230px;background:var(--card);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
@@ -10,6 +11,7 @@ a{color:var(--brand);text-decoration:none}code{background:var(--brand2);padding:
 main{flex:1;padding:22px 28px;max-width:1300px;min-width:0}.top h1{margin:0 0 18px;font-size:22px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;box-shadow:var(--shadow);margin-bottom:16px}.card h2{margin:0 0 12px;font-size:16px}
 .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}.grid.two{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}.grid .card{margin-bottom:0}.grid+.grid,.grid+.card,.card+.grid{margin-top:16px}
+.grid.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .kpis .kpi{display:flex;flex-direction:column}.kpi span{color:var(--muted);font-size:12.5px}.kpi b{font-size:26px}
 .row{display:flex;align-items:center;gap:10px}.row.between,.between{justify-content:space-between}.gap{gap:8px}.stack{display:flex;flex-direction:column;gap:10px}.right{text-align:right;display:flex;justify-content:flex-end}
 .muted{color:var(--muted)}.small{font-size:12.5px}.tiny{font-size:11px}.red{color:var(--err)!important}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}.pad{padding:12px}
@@ -39,3 +41,8 @@ input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px
 body.auth{align-items:center;justify-content:center}.auth-card{width:360px;display:flex;flex-direction:column;gap:12px}
 .dots::after{content:"…";animation:d 1s steps(3,end) infinite}@keyframes d{0%{content:""}33%{content:"."}66%{content:".."}}
 @media (max-width:860px){body{flex-direction:column}.side{width:auto;height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center}.side nav{flex-direction:row;flex-wrap:wrap}.side .brand{padding:4px 10px}main{padding:16px}.chat{grid-template-columns:1fr}.threads{position:static;max-height:40vh}.grid.two{grid-template-columns:1fr}}
+
+/* theme switch */
+.theme{display:flex;gap:2px;background:var(--in);border-radius:10px;padding:3px;margin:8px 4px}.theme button{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;padding:6px 4px;border-radius:8px;cursor:pointer}.theme button.on{background:var(--card);color:var(--text);box-shadow:var(--shadow);font-weight:600}
+.auth .theme{position:fixed;top:12px;right:12px;margin:0;width:210px}
+@media (max-width:860px){.side .theme{margin:0 0 0 auto;width:200px}}

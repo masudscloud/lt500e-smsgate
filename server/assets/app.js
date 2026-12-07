@@ -4,6 +4,14 @@
 	const csrf = document.querySelector('meta[name=csrf]')?.content || '';
 	const $ = (s, r) => (r || document).querySelector(s);
 	const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+	/* theme switch: light / dark / auto, kept for a year in a cookie */
+	$$('[data-theme-set]').forEach((b) => b.addEventListener('click', () => {
+		const t = b.dataset.themeSet;
+		document.documentElement.dataset.theme = t;
+		document.cookie = 'sg_theme=' + t + '; path=/; max-age=31536000; SameSite=Lax';
+		$$('[data-theme-set]').forEach((x) => x.classList.toggle('on', x === b));
+	}));
+
 	const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 	/* SMS length counter (GSM-7 vs Unicode) */
@@ -49,7 +57,7 @@
 
 	/* unread badge + gentle refresh of the inbox */
 	let lastId = null;
-	setInterval(() => {
+	if (csrf) setInterval(() => {
 		fetch('?ajax=unread').then((r) => r.json()).then((d) => {
 			const b = $('#unread');
 			if (b) { b.textContent = d.unread; b.classList.toggle('hide', !d.unread); }

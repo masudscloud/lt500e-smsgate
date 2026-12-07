@@ -229,7 +229,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 function render_auth(string $mode): void
 {
 	$f = flash();
-	?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+	?><!doctype html><html lang="en" data-theme="<?= theme() ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 	<title>SMS Gateway</title><link rel="stylesheet" href="assets/app.css"></head>
 	<body class="auth"><form method="post" class="card auth-card">
 	<div class="brand big">✉️ SMS Gateway</div>
@@ -239,7 +239,7 @@ function render_auth(string $mode): void
 	<label>User name<input name="user" autocomplete="username" required autofocus></label>
 	<label>Password<input name="pass" type="password" autocomplete="<?= $mode === 'setup' ? 'new-password' : 'current-password' ?>" required minlength="<?= $mode === 'setup' ? 8 : 1 ?>"></label>
 	<button class="btn primary wide"><?= $mode === 'setup' ? 'Create account' : 'Sign in' ?></button>
-	</form></body></html><?php
+	</form><?= theme_switch() ?><script src="assets/app.js"></script></body></html><?php
 }
 
 function nav_item(string $p, string $icon, string $label, string $cur, string $badge = ''): string
@@ -247,12 +247,27 @@ function nav_item(string $p, string $icon, string $label, string $cur, string $b
 	return '<a href="?p=' . $p . '" class="' . ($p === $cur ? 'active' : '') . '"><span>' . $icon . '</span>' . h($label) . $badge . '</a>';
 }
 
+/* light (default), dark or auto - remembered in a cookie so the page renders in the right theme */
+function theme(): string
+{
+	$t = $_COOKIE['sg_theme'] ?? 'light';
+	return in_array($t, ['light', 'dark', 'auto'], true) ? $t : 'light';
+}
+
+function theme_switch(): string
+{
+	$out = '<div class="theme" role="group" aria-label="Theme">';
+	foreach (['light' => '☀️ Light', 'dark' => '🌙 Dark', 'auto' => '🖥 Auto'] as $k => $v)
+		$out .= '<button type="button" data-theme-set="' . $k . '"' . (theme() === $k ? ' class="on"' : '') . '>' . $v . '</button>';
+	return $out . '</div>';
+}
+
 function layout_start(string $cur, string $title): void
 {
 	$unread = (int)db()->query('SELECT COUNT(*) FROM sg_messages WHERE is_read = 0')->fetchColumn();
 	$badge = $unread ? ' <b class="badge" id="unread">' . $unread . '</b>' : ' <b class="badge hide" id="unread"></b>';
 	$f = flash();
-	?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+	?><!doctype html><html lang="en" data-theme="<?= theme() ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 	<title><?= h($title) ?> · SMS Gateway</title><link rel="stylesheet" href="assets/app.css">
 	<meta name="csrf" content="<?= h(csrf()) ?>"></head><body>
 	<aside class="side"><div class="brand">✉️ SMS Gateway</div><nav>
@@ -264,7 +279,7 @@ function layout_start(string $cur, string $title): void
 	<?= nav_item('api', '🔑', 'API & Webhook', $cur) ?>
 	<?= nav_item('events', '🧾', 'Events', $cur) ?>
 	<?= nav_item('settings', '⚙️', 'Settings', $cur) ?>
-	</nav><a class="logout" href="?p=logout">Sign out</a></aside>
+	</nav><?= theme_switch() ?><a class="logout" href="?p=logout">Sign out</a></aside>
 	<main><header class="top"><h1><?= h($title) ?></h1></header>
 	<?php if ($f): ?><div class="alert <?= h($f[0]) ?>"><?= h($f[1]) ?></div><?php endif;
 }
