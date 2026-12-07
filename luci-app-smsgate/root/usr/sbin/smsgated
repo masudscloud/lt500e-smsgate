@@ -201,7 +201,7 @@ function jobs_loop() {
 	let fails = 0;
 	while (true) {
 		let C = sg.config();
-		if (!C.enabled || !C.server.enabled || C.server.mode == 'push') {
+		if (!C.enabled || !C.server.enabled || !C.server.jobs || C.server.mode == 'push') {
 			sleep(15000);
 			continue;
 		}
@@ -240,7 +240,7 @@ function main_loop(once) {
 			try {
 				process_inbox(C, st);
 				/* the "jobs" process polls the server; a one-shot run does it inline */
-				if (once && C.server.enabled && C.server.mode != 'push')
+				if (once && C.server.enabled && C.server.jobs && C.server.mode != 'push')
 					pull_jobs(C, 0);
 				last_err = null;
 			}
@@ -373,7 +373,7 @@ function rpc(method, a) {
 
 function sync_push() {
 	let C = sg.config();
-	let want = C.enabled && C.server.enabled && (C.server.mode == 'push' || C.server.mode == 'both');
+	let want = C.enabled && C.server.enabled && C.server.jobs && (C.server.mode == 'push' || C.server.mode == 'both');
 	let port = `${C.server.push_port}`;
 	let c = cursor(), changed_u = false, changed_f = false;
 

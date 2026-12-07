@@ -108,9 +108,10 @@ return view.extend({
 		o.default = '/dev/ttyUSB1';
 		o.rmempty = false;
 
-		o = s.taboption('general', form.Value, 'poll_interval', _('Check for new SMS every'), _('seconds'));
-		o.datatype = 'range(5,3600)';
-		o.placeholder = '15';
+		o = s.taboption('general', form.Value, 'poll_interval', _('Check for new SMS every'),
+			_('seconds. New messages are forwarded to the server and Telegram as soon as they are found. Checking the SIM happens inside the router and uses no internet data.'));
+		o.datatype = 'range(2,3600)';
+		o.placeholder = '5';
 
 		o = s.taboption('general', form.Flag, 'history_persist', _('Keep history after reboot'),
 			_('Stores sent messages and USSD history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
@@ -166,36 +167,45 @@ return view.extend({
 			sg.toast(_('New secret generated - copy it to your server, then Save & Apply.'));
 		};
 
+		o = s.taboption('server', form.Flag, 'jobs', _('Allow sending through the server'),
+			_('Lets your server (dashboard and API) send SMS and run USSD codes through this router. Incoming SMS are forwarded either way.'));
+		o.ucisection = 'server';
+		o.default = '1';
+		o.rmempty = false;
+
 		o = s.taboption('server', form.ListValue, 'mode', _('How jobs reach the router'),
-			_('<b>Pull</b>: the router asks the server for new jobs every few seconds - works everywhere, also behind carrier NAT. <b>Push</b>: the server connects to the router directly, instantly - needs a public IP. <b>Both</b>: push, with pull as a fallback.'));
+			_('<b>Pull</b>: the router fetches jobs from the server - works everywhere, also behind carrier NAT. <b>Push</b>: the server connects to the router directly - needs a public IP. <b>Both</b>: push, with pull as a fallback.'));
 		o.ucisection = 'server';
 		o.value('pull', _('Pull (router checks the server)'));
 		o.value('push', _('Push (server calls the router)'));
 		o.value('both', _('Both'));
 		o.default = 'pull';
+		o.depends({ jobs: '1' });
 
-		o = s.taboption('server', form.Flag, 'instant', _('Instant job delivery'),
-			_('The router keeps one request open and the server answers the moment a job is queued, so SMS and USSD jobs start within about a second. This needs only a few requests per minute. Turn off to check at a fixed interval instead.'));
+		o = s.taboption('server', form.ListValue, 'instant', _('Check for jobs'),
+			_('<b>Instantly</b>: the router keeps one request open and the server answers the moment a job is queued - jobs start within about a second using about two requests a minute. <b>Every few seconds</b>: one request each interval; 1 second means about 86,000 requests (roughly 500 MB) a day.'));
 		o.ucisection = 'server';
+		o.value('1', _('Instantly (recommended)'));
+		o.value('0', _('Every few seconds'));
 		o.default = '1';
 		o.rmempty = false;
-		o.depends({ mode: 'pull' });
-		o.depends({ mode: 'both' });
+		o.depends({ jobs: '1', mode: 'pull' });
+		o.depends({ jobs: '1', mode: 'both' });
 
-		o = s.taboption('server', form.Value, 'pull_interval', _('Check for jobs every'), _('seconds. Lower is faster but uses more data.'));
+		o = s.taboption('server', form.Value, 'pull_interval', _('Check every'), _('seconds'));
 		o.ucisection = 'server';
-		o.datatype = 'range(5,3600)';
+		o.datatype = 'range(1,3600)';
 		o.placeholder = '20';
-		o.depends({ mode: 'pull', instant: '0' });
-		o.depends({ mode: 'both', instant: '0' });
+		o.depends({ jobs: '1', mode: 'pull', instant: '0' });
+		o.depends({ jobs: '1', mode: 'both', instant: '0' });
 
 		o = s.taboption('server', form.Value, 'push_port', _('Push API port'),
 			_('Opened on the WAN firewall automatically. Your server calls <code>http://PUBLIC-IP:PORT/cgi-bin/api</code>.'));
 		o.ucisection = 'server';
 		o.datatype = 'port';
 		o.placeholder = '8765';
-		o.depends({ mode: 'push' });
-		o.depends({ mode: 'both' });
+		o.depends({ jobs: '1', mode: 'push' });
+		o.depends({ jobs: '1', mode: 'both' });
 
 		o = s.taboption('server', form.Flag, 'delete_on_ok', _('Delete SMS from SIM once stored'),
 			_('Recommended: keeps the SIM from filling up. Rules can still keep chosen messages.'));

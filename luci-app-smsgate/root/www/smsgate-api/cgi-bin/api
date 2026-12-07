@@ -73,6 +73,8 @@ case 'inbox': {
 	break;
 }
 case 'job':
+	if (!C.server.jobs)
+		reply(403, { ok: false, error: 'jobs from the server are turned off on the router' });
 	res = srv.run_job(C, req.job);
 	break;
 default:
