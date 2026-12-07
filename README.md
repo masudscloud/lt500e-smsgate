@@ -35,13 +35,15 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 
 ## Install on the router
 
-1. Download `luci-app-smsgate-*.apk` from [Releases](../../releases) and copy it to the router, e.g. `scp -O luci-app-smsgate-*.apk root@192.168.1.1:/tmp/`.
-2. Install it. The dependencies (`sms-tool`, `curl`, ucode modules) come from the OpenWrt package feeds:
-   ```sh
-   apk update
-   apk add --allow-untrusted /tmp/luci-app-smsgate-*.apk
-   ```
-3. Open **LuCI → Modem → SMS & USSD**. The modem AT port defaults to `/dev/ttyUSB1` (EC200A).
+Run on the router (SSH):
+```sh
+apk update
+uclient-fetch -O /tmp/luci-app-smsgate.apk https://github.com/masudscloud/lt500e-smsgate/releases/latest/download/luci-app-smsgate.apk
+apk add --allow-untrusted /tmp/luci-app-smsgate.apk
+```
+The dependencies (`sms-tool`, `curl`, ucode modules) come from the OpenWrt package feeds. Then open **LuCI → Modem → SMS & USSD** (log out and in once if the menu is missing). The modem AT port defaults to `/dev/ttyUSB1` (EC200A).
+
+To update later, run `smsgate-update` on the router.
 
 ## Server
 
