@@ -60,6 +60,15 @@ for i in $(seq 1 40); do [ "$(job $JID status)" = done ] && break; sleep 0.1; do
 MS=$(( ($(date +%s%N) - T0) / 1000000 ))
 kill $JP 2>/dev/null; wait $JP 2>/dev/null
 check "job delivered within 2 s while the router waits (${MS} ms)" '[ "$(job $JID status)" = done ] && [ $MS -lt 2000 ]'
+# router side restarts while its long poll is still open on the server
+$UCODE $ROOT/usr/sbin/smsgated jobs >>$T/jobs.log 2>&1 & JP=$!
+sleep 2; kill $JP; wait $JP 2>/dev/null
+$UCODE $ROOT/usr/sbin/smsgated jobs >>$T/jobs.log 2>&1 & JP=$!
+sleep 2
+JID=$(api -d action=send --data-urlencode "to=+8801700000043" -d text=after-restart $B/api.php | py "import sys,json;print(json.load(sys.stdin)['job']['id'])")
+for i in $(seq 1 40); do [ "$(job $JID status)" = done ] && break; sleep 0.1; done
+kill $JP 2>/dev/null; wait $JP 2>/dev/null
+check "a poll left open by a restarted router does not swallow jobs" '[ "$(job $JID status)" = done ]'
 
 echo "3. input validation"
 check "invalid number rejected" "api -d action=send -d to=abc -d text=x $B/api.php | grep -q 'invalid phone number'"
@@ -94,6 +103,24 @@ R=$(api --data-urlencode "to=+8801700000100" -d action=send -d text=fallback $B/
 check "router unreachable: job stays queued" "echo '$R' | grep -q '\"status\":\"queued\"'"
 $UCODE $ROOT/usr/sbin/smsgated once
 check "queued job picked up by pull fallback" "modem \"print(d['sent'][-1]['text'])\" | grep -q fallback"
+
+echo "6. forwarding settings (only listed senders to the server, the rest to Telegram)"
+reset_env
+KEY=$(SMSGATE_CONFIG=$TESTS/server_config.php php seed_server.php pull)
+py "
+import json; p='$T/uci.json'; d=json.load(open(p)); s=d['smsgate']
+s['server'].update(enabled='1', url='$B/api.php', mode='pull')
+s['telegram'].update(enabled='1', token='TEST', api_base='http://127.0.0.1:8098/tg')
+s['forward'].update(server='list', server_senders='01711000001, bKash', telegram='others', after='delete', unmatched='delete')
+json.dump(d, open(p, 'w'))"
+: > $T/tg.log
+$UCODE $ROOT/usr/sbin/smsgated once
+SENDERS=$(api "$B/api.php?action=messages" | py "import sys,json;print(','.join(sorted(m['sender'] for m in json.load(sys.stdin)['messages'])))")
+check "server got only the listed senders (number matched without +88)" '[ "$SENDERS" = "+8801711000001,bKash" ]'
+check "unlisted sender went to Telegram" "grep -q 'first part' $T/tg.log"
+check "listed senders were not sent to Telegram" "! grep -q 'Hello from Dhaka' $T/tg.log"
+LEFT=$(modem "print(','.join(sorted(m['sender'] for m in d['sms'])))")
+check "delivered messages deleted, keep-rule and partial stay" '[ "$LEFT" = "+8801911000003,bKash" ]'
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -318,8 +318,8 @@ function device_card(array $d): string
 
 function job_pill(string $s): string
 {
-	$map = ['queued' => 'wait', 'sent_to_device' => 'wait', 'done' => 'ok', 'failed' => 'err'];
-	$label = ['queued' => 'queued', 'sent_to_device' => 'on router', 'done' => 'done', 'failed' => 'failed'];
+	$map = ['queued' => 'wait', 'sent_to_device' => 'wait', 'pushing' => 'wait', 'done' => 'ok', 'failed' => 'err'];
+	$label = ['queued' => 'queued', 'sent_to_device' => 'on router', 'pushing' => 'on router', 'done' => 'done', 'failed' => 'failed'];
 	return '<span class="pill ' . ($map[$s] ?? '') . '">' . h($label[$s] ?? $s) . '</span>';
 }
 
@@ -353,7 +353,7 @@ case 'dashboard': {
 	$counts = db()->query("SELECT
 		(SELECT COUNT(*) FROM sg_messages) AS total,
 		(SELECT COUNT(*) FROM sg_messages WHERE is_read = 0) AS unread,
-		(SELECT COUNT(*) FROM sg_jobs WHERE status IN ('queued','sent_to_device')) AS pending,
+		(SELECT COUNT(*) FROM sg_jobs WHERE status IN ('queued','sent_to_device','pushing')) AS pending,
 		(SELECT COUNT(*) FROM sg_jobs WHERE status = 'failed') AS failed")->fetch();
 	?>
 	<div class="grid kpis">
@@ -555,7 +555,7 @@ curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=messages&since_id=0&
 
 # router status
 curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=devices"</code></pre>
-	<p class="muted small">Job status: <code>queued</code> → <code>sent_to_device</code> → <code>done</code> / <code>failed</code>. USSD answers are in <code>job.result.text</code>; <code>job.result.session = 1</code> means the network expects a reply (send another ussd job with the answer).</p>
+	<p class="muted small">Job status: <code>queued</code> → <code>sent_to_device</code> (or <code>pushing</code>) → <code>done</code> / <code>failed</code>. USSD answers are in <code>job.result.text</code>; <code>job.result.session = 1</code> means the network expects a reply (send another ussd job with the answer).</p>
 	</div>
 	<?php layout_end();
 	break;

@@ -9,6 +9,8 @@ if [ -z "$(uci -q get smsgate.server.device_id)" ]; then
 	mac="$(cat /sys/class/net/eth0/address 2>/dev/null | tr -d ':')"
 	uci -q set smsgate.server.device_id="lt500e-${mac:-$(head -c 16 /dev/urandom | sha256sum | cut -c1-6)}"
 fi
+# sections added in later versions (LuCI can only save into existing sections)
+uci -q get smsgate.forward >/dev/null || uci -q set smsgate.forward=forward
 uci -q commit smsgate
 
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null

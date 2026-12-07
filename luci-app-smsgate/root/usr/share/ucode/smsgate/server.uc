@@ -83,8 +83,8 @@ export function inbound(C, msgs) {
 }
 
 /* wait > 0: the server holds the request open until a job arrives (long polling) */
-export function poll(C, status, wait) {
-	let r = post(C, { action: 'poll', status, wait: wait ?? 0 }, (wait ?? 0) + 20);
+export function poll(C, status, wait, results) {
+	let r = post(C, { action: 'poll', status, wait: wait ?? 0, results: results ?? [] }, (wait ?? 0) + 20);
 	note(r.ok, r.error);
 	return { ok: r.ok, error: r.error, jobs: r.data?.jobs ?? [] };
 }

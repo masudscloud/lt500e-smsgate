@@ -30,6 +30,7 @@ const api = {
 const CSS = `
 .sg-wrap{--sg-accent:#2f7de1;--sg-ok:#1f9d55;--sg-warn:#d97706;--sg-err:#d64545;--sg-line:rgba(127,127,127,.25);--sg-soft:rgba(127,127,127,.08);--sg-in:rgba(127,127,127,.13);--sg-out:#2f7de1;--sg-radius:12px}
 .sg-wrap *{box-sizing:border-box}
+.sg-wrap .cbi-value-field select{width:auto;min-width:16em;max-width:100%}
 .sg-bar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
 .sg-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--sg-line);border-radius:999px;font-size:13px;line-height:1.2;background:var(--sg-soft);white-space:nowrap}
 .sg-chip b{font-weight:600}

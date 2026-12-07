@@ -146,11 +146,27 @@ export function run(cmd) {
 /* configuration                                                       */
 /* ------------------------------------------------------------------ */
 
+function one_of(v, allowed, def) {
+	return (v != null && index(allowed, v) >= 0) ? v : def;
+}
+
+/* "16247, bKash ,Nagad" -> [ '16247', 'bkash', 'nagad' ] */
+function sender_list(v) {
+	let out = [];
+	for (let x in (type(v) == 'array' ? v : split(`${v ?? ''}`, /[,\n]/))) {
+		x = lc(trim(x));
+		if (x != '')
+			push(out, x);
+	}
+	return out;
+}
+
 export function config() {
 	let c = cursor();
 	let m = c.get_all('smsgate', 'main') ?? {};
 	let s = c.get_all('smsgate', 'server') ?? {};
 	let t = c.get_all('smsgate', 'telegram') ?? {};
+	let f = c.get_all('smsgate', 'forward') ?? {};
 
 	let rules = [], presets = [];
 	c.foreach('smsgate', 'rule', (r) => {
@@ -177,7 +193,7 @@ export function config() {
 		enabled: bool(m.enabled, true),
 		device: m.device ?? '/dev/ttyUSB1',
 		storage: m.storage ?? '',
-		poll_interval: max(2, int_or(m.poll_interval, 5)),
+		poll_interval: max(1, int_or(m.poll_interval, 5)),
 		ussd_raw: bool(m.ussd_raw, true),
 		partial_wait: int_or(m.partial_wait, 300),
 		history_size: int_or(m.history_size, 500),
@@ -191,7 +207,6 @@ export function config() {
 			jobs: bool(s.jobs, true),
 			instant: bool(s.instant, true),
 			pull_interval: max(1, int_or(s.pull_interval, 20)),
-			delete_on_ok: bool(s.delete_on_ok, true),
 			push_port: int_or(s.push_port, 8765),
 			insecure: bool(s.insecure, false)
 		},
@@ -199,10 +214,18 @@ export function config() {
 			enabled: bool(t.enabled, false) && !!t.token,
 			token: t.token ?? '',
 			chats: filter(chats, (x) => x != null && x != ''),
-			notify_sms: bool(t.notify_sms, true),
 			notify_errors: bool(t.notify_errors, true),
-			delete_after_notify: bool(t.delete_after_notify, false),
 			api_base: t.api_base || 'https://api.telegram.org'
+		},
+		forward: {
+			server: one_of(f.server, [ 'all', 'list', 'except', 'none' ], 'all'),
+			server_senders: sender_list(f.server_senders),
+			/* "others" = messages that are not sent to the server */
+			telegram: one_of(f.telegram, [ 'all', 'list', 'except', 'others', 'none' ],
+				bool(t.notify_sms, true) ? 'all' : 'none'),
+			telegram_senders: sender_list(f.telegram_senders),
+			after: one_of(f.after, [ 'delete', 'keep' ], bool(s.delete_on_ok, true) ? 'delete' : 'keep'),
+			unmatched: one_of(f.unmatched, [ 'keep', 'delete' ], 'keep')
 		},
 		rules,
 		presets
@@ -563,18 +586,50 @@ function glob_match(pattern, value) {
 	catch (e) { return false; }
 }
 
+/* digits only, last 10 kept, so +8801711000001, 8801711000001 and 01711000001 match */
+function num_key(v) {
+	let d = replace(`${v}`, /[^0-9]/g, '');
+	return length(d) >= 10 ? substr(d, length(d) - 10) : null;
+}
+
+export function sender_matches(list, sender) {
+	let s = lc(trim(`${sender ?? ''}`)), sk = num_key(s);
+	for (let p in list) {
+		if (index(p, '*') >= 0) {
+			if (glob_match(p, s))
+				return true;
+		}
+		else if (p == s || (sk != null && match(p, /^\+?[0-9 -]+$/) && num_key(p) == sk))
+			return true;
+	}
+	return false;
+}
+
+function pick(mode, list, sender) {
+	switch (mode) {
+	case 'all':    return true;
+	case 'list':   return sender_matches(list, sender);
+	case 'except': return !sender_matches(list, sender);
+	default:       return false;
+	}
+}
+
 /*
  * Decide what to do with an incoming message.
- * Actions per rule:
+ * First the Forwarding settings choose the destinations, then the rules can
+ * change that:
  *   ignore        - do nothing (keep on modem, no forwarding)
  *   delete        - delete from the modem without forwarding
- *   server_only   - forward to server only
+ *   server_only   - forward to the server only
  *   telegram_only - send to Telegram only
- *   keep          - forward normally but never delete from the modem
- *   autoreply     - forward normally and answer with rule.reply
+ *   keep          - forward as usual but never delete from the modem
+ *   autoreply     - forward as usual and answer with rule.reply
  */
 export function apply_rules(C, msg) {
-	let d = { server: true, telegram: true, delete: false, keep: false, replies: [], matched: [] };
+	let F = C.forward;
+	let server = pick(F.server, F.server_senders, msg.sender);
+	let telegram = (F.telegram == 'others') ? !server : pick(F.telegram, F.telegram_senders, msg.sender);
+	let d = { server, telegram, delete: false, keep: false, replies: [], matched: [] };
 	for (let r in C.rules) {
 		if (!glob_match(r.sender, msg.sender))
 			continue;
@@ -584,8 +639,8 @@ export function apply_rules(C, msg) {
 		switch (r.action) {
 		case 'ignore':        d.server = false; d.telegram = false; d.keep = true; break;
 		case 'delete':        d.server = false; d.telegram = false; d.delete = true; break;
-		case 'server_only':   d.telegram = false; break;
-		case 'telegram_only': d.server = false; break;
+		case 'server_only':   d.server = true; d.telegram = false; break;
+		case 'telegram_only': d.server = false; d.telegram = true; break;
 		case 'keep':          d.keep = true; break;
 		case 'autoreply':     if (r.reply) push(d.replies, r.reply); break;
 		}

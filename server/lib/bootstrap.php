@@ -332,7 +332,8 @@ function router_call(array $dev, array $payload, int $timeout = 40): array
 
 function job_push(array $dev, array $job): void
 {
-	db()->prepare("UPDATE sg_jobs SET status = 'sent_to_device', picked_at = ? WHERE id = ?")
+	// "pushing" (not "sent_to_device") so a concurrent poll does not take it back
+	db()->prepare("UPDATE sg_jobs SET status = 'pushing', picked_at = ? WHERE id = ?")
 		->execute([now_utc(), $job['id']]);
 	$r = router_call($dev, ['action' => 'job', 'job' => job_wire($job)]);
 

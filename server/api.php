@@ -67,19 +67,12 @@ function router_api(): void
 		json_out(200, ['ok' => true, 'stored' => router_inbound($dev, $req['messages'] ?? [])]);
 
 	case 'poll':
+		// results the router could not deliver earlier ride along with the poll
+		router_results($id, $req['results'] ?? []);
 		json_out(200, ['ok' => true, 'jobs' => router_poll($dev, $req['status'] ?? null, (int)($req['wait'] ?? 0))]);
 
 	case 'result':
-		foreach (($req['results'] ?? []) as $r) {
-			if (!isset($r['id']))
-				continue;
-			$job = job_get((int)$r['id']);
-			if (!$job || $job['device_id'] !== $id)
-				continue;
-			$result = $job['type'] === 'ussd'
-				? ['text' => $r['response'] ?? '', 'session' => (int)($r['session'] ?? 0)] : null;
-			job_finish($id, (int)$r['id'], !empty($r['ok']), $r['error'] ?? null, $result);
-		}
+		router_results($id, $req['results'] ?? []);
 		json_out(200, ['ok' => true]);
 
 	case 'event':
@@ -127,6 +120,20 @@ function router_inbound(array $dev, array $messages): array
  * stays open until a job is queued or the wait runs out, so jobs reach the
  * router within about half a second without it polling every second.
  */
+function router_results(string $id, $results): void
+{
+	foreach ((is_array($results) ? $results : []) as $r) {
+		if (!isset($r['id']))
+			continue;
+		$job = job_get((int)$r['id']);
+		if (!$job || $job['device_id'] !== $id || in_array($job['status'], ['done', 'failed'], true))
+			continue;
+		$result = $job['type'] === 'ussd'
+			? ['text' => $r['response'] ?? '', 'session' => (int)($r['session'] ?? 0)] : null;
+		job_finish($id, (int)$r['id'], !empty($r['ok']), $r['error'] ?? null, $result);
+	}
+}
+
 function router_poll(array $dev, $status, int $wait = 0): array
 {
 	$wait = max(0, min(25, $wait));
@@ -139,26 +146,39 @@ function router_poll(array $dev, $status, int $wait = 0): array
 		$pdo->prepare('UPDATE sg_devices SET status_json = ? WHERE id = ?')
 			->execute([json_encode($status, JSON_UNESCAPED_UNICODE), $dev['id']]);
 
-	// re-queue jobs that were handed out but never confirmed
+	// The router runs the jobs of one poll and reports them (here or via
+	// "result") before it polls again, so anything still handed out from an
+	// earlier poll was lost - e.g. the router restarted during a long poll.
+	$pdo->prepare("UPDATE sg_jobs SET status = 'queued', picked_at = NULL
+		WHERE device_id = ? AND status = 'sent_to_device'")
+		->execute([$dev['id']]);
+	// a push that never finished (server restarted mid-request)
 	$retry = gmdate('Y-m-d H:i:s', time() - (int)(sg_config()['job_retry_after'] ?? 300));
 	$pdo->prepare("UPDATE sg_jobs SET status = 'queued', picked_at = NULL
-		WHERE device_id = ? AND status = 'sent_to_device' AND picked_at < ?")
+		WHERE device_id = ? AND status = 'pushing' AND picked_at < ?")
 		->execute([$dev['id'], $retry]);
 
+	// only the newest poll of a device may take jobs; an older one that is
+	// still waiting (its router side is gone) gives up
+	$token = bin2hex(random_bytes(8));
+	setting_set('poll_' . $dev['id'], $token);
+
 	$st = $pdo->prepare("SELECT * FROM sg_jobs WHERE device_id = ? AND status = 'queued' ORDER BY id LIMIT 10");
+	$claim = $pdo->prepare("UPDATE sg_jobs SET status = 'sent_to_device', picked_at = ? WHERE id = ? AND status = 'queued'");
 	$deadline = microtime(true) + $wait;
+	$jobs = [];
 	while (true) {
+		if (setting('poll_' . $dev['id']) !== $token)
+			break;
 		$st->execute([$dev['id']]);
-		$rows = $st->fetchAll();
-		if ($rows || microtime(true) >= $deadline || connection_aborted())
+		foreach ($st->fetchAll() as $j) {
+			$claim->execute([now_utc(), $j['id']]);
+			if ($claim->rowCount() === 1)
+				$jobs[] = job_wire($j);
+		}
+		if ($jobs || microtime(true) >= $deadline)
 			break;
 		usleep(400000);
-	}
-	$jobs = [];
-	$mark = $pdo->prepare("UPDATE sg_jobs SET status = 'sent_to_device', picked_at = ? WHERE id = ?");
-	foreach ($rows as $j) {
-		$mark->execute([now_utc(), $j['id']]);
-		$jobs[] = job_wire($j);
 	}
 	return $jobs;
 }

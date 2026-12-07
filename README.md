@@ -20,10 +20,12 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 - Activity log, service status and an AT command console.
 
 **Server sync**
-- Every received SMS goes to your server as soon as the router finds it (the SIM is checked every 5 seconds by default, adjustable down to 2). Once the server confirms it is stored, the router deletes it from the SIM.
+- Every received SMS goes to your server as soon as the router finds it (the SIM is checked every 5 seconds by default, adjustable down to 1). Once the server confirms it is stored, the router deletes it from the SIM.
 - Your server or app can send SMS and dial USSD (and get the reply) through the router.
 - Jobs reach the router in one of two ways. Sending through the server can be switched off. In **pull** mode the router either keeps one request open to the server (long polling, the default), so a queued job starts within about a second while the router makes only about two requests a minute, or checks every N seconds (1 or more). This works behind carrier NAT. In **push** mode the server calls the router directly, which needs a public IP. **Both** uses push and falls back to pull.
 - Every request in both directions is signed with HMAC-SHA256 and carries a timestamp. The router rejects replayed requests.
+
+**Forwarding** (Settings → Forwarding): choose what goes to the server and to Telegram. The choices are all messages, only listed senders (e.g. `16247, bKash, Nagad`), all except listed senders, or nothing; Telegram can also take everything the server does not get. You also choose whether delivered messages are deleted from the SIM or kept, and what happens to messages that go nowhere.
 
 **Rules** for incoming SMS: match by sender pattern (`+8801*`, `*bKash*`) and/or text. Each rule can keep the message on the SIM, send it to the server only or Telegram only, auto-reply, ignore it, or delete it.
 

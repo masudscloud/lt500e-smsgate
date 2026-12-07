@@ -92,6 +92,7 @@ return view.extend({
 		s = m.section(form.NamedSection, 'main', 'smsgate');
 		s.addremove = false;
 		s.tab('general', _('General'));
+		s.tab('forward', _('Forwarding'));
 		s.tab('server', _('Server API'));
 		s.tab('telegram', _('Telegram bot'));
 		s.tab('advanced', _('Advanced'));
@@ -109,13 +110,73 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('general', form.Value, 'poll_interval', _('Check for new SMS every'),
-			_('seconds. New messages are forwarded to the server and Telegram as soon as they are found. Checking the SIM happens inside the router and uses no internet data.'));
-		o.datatype = 'range(2,3600)';
+			_('seconds (1 or more). New messages are forwarded as soon as they are found. Checking the SIM happens inside the router and uses no internet data.'));
+		o.datatype = 'range(1,3600)';
 		o.placeholder = '5';
 
 		o = s.taboption('general', form.Flag, 'history_persist', _('Keep history after reboot'),
 			_('Stores sent messages and USSD history in flash. Leave off to protect the flash chip; the SIM inbox is never affected.'));
 		o.default = '0';
+
+		/* ---- forwarding ---- */
+		o = s.taboption('forward', form.DummyValue, '_fw_help');
+		o.rawhtml = true;
+		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
+			_('Choose which incoming SMS go to your server and to Telegram, and what happens to them on the SIM afterwards. Sender lists are separated by commas, e.g. <code>16247, bKash, Nagad</code>. Names are not case-sensitive, numbers match with or without +88, and <code>*</code> matches anything (<code>*bank*</code>). The <b>Message rules</b> below are applied on top of this.') +
+			'</div>';
+
+		const senderHelp = _('Comma separated, e.g. 16247, bKash, Nagad');
+
+		o = s.taboption('forward', form.ListValue, 'fwd_server', _('Send to server'),
+			_('Only used when server sync is enabled.'));
+		o.ucisection = 'forward';
+		o.ucioption = 'server';
+		o.value('all', _('All messages'));
+		o.value('list', _('Only from these senders'));
+		o.value('except', _('All except these senders'));
+		o.value('none', _('Nothing'));
+		o.default = 'all';
+		o.rmempty = false;
+
+		o = s.taboption('forward', form.Value, 'server_senders', _('Senders (server)'), senderHelp);
+		o.ucisection = 'forward';
+		o.placeholder = '16247, bKash, Nagad';
+		o.depends({ fwd_server: 'list' });
+		o.depends({ fwd_server: 'except' });
+
+		o = s.taboption('forward', form.ListValue, 'fwd_telegram', _('Send to Telegram'),
+			_('Only used when the Telegram bot is enabled.'));
+		o.ucisection = 'forward';
+		o.ucioption = 'telegram';
+		o.value('all', _('All messages'));
+		o.value('list', _('Only from these senders'));
+		o.value('except', _('All except these senders'));
+		o.value('others', _('Everything not sent to the server'));
+		o.value('none', _('Nothing'));
+		o.default = 'all';
+		o.rmempty = false;
+
+		o = s.taboption('forward', form.Value, 'telegram_senders', _('Senders (Telegram)'), senderHelp);
+		o.ucisection = 'forward';
+		o.placeholder = '16247, bKash, Nagad';
+		o.depends({ fwd_telegram: 'list' });
+		o.depends({ fwd_telegram: 'except' });
+
+		o = s.taboption('forward', form.ListValue, 'after', _('After delivery'),
+			_('A message counts as delivered when every destination chosen for it has it: the server confirmed it is stored and/or Telegram received it.'));
+		o.ucisection = 'forward';
+		o.value('delete', _('Delete from SIM'));
+		o.value('keep', _('Keep on SIM'));
+		o.default = 'delete';
+		o.rmempty = false;
+
+		o = s.taboption('forward', form.ListValue, 'unmatched', _('Messages that go nowhere'),
+			_('Messages that are sent neither to the server nor to Telegram.'));
+		o.ucisection = 'forward';
+		o.value('keep', _('Keep on SIM'));
+		o.value('delete', _('Delete from SIM'));
+		o.default = 'keep';
+		o.rmempty = false;
 
 		/* ---- server ---- */
 		o = s.taboption('server', form.DummyValue, '_server_help');
@@ -207,12 +268,6 @@ return view.extend({
 		o.depends({ jobs: '1', mode: 'push' });
 		o.depends({ jobs: '1', mode: 'both' });
 
-		o = s.taboption('server', form.Flag, 'delete_on_ok', _('Delete SMS from SIM once stored'),
-			_('Recommended: keeps the SIM from filling up. Rules can still keep chosen messages.'));
-		o.ucisection = 'server';
-		o.default = '1';
-		o.rmempty = false;
-
 		o = s.taboption('server', form.DummyValue, '_test_server', _('Connection test'),
 			_('Sends a signed ping using the applied settings - Save & Apply first.'));
 		o.ucisection = 'server';
@@ -247,21 +302,11 @@ return view.extend({
 			return !v || /^-?[0-9]{3,20}$/.test(v) ? true : _('A chat id is a number');
 		};
 
-		o = s.taboption('telegram', form.Flag, 'notify_sms', _('Forward new SMS'));
-		o.ucisection = 'telegram';
-		o.default = '1';
-		o.rmempty = false;
-
 		o = s.taboption('telegram', form.Flag, 'notify_errors', _('Tell me about problems'),
 			_('For example when the server cannot be reached.'));
 		o.ucisection = 'telegram';
 		o.default = '1';
 		o.rmempty = false;
-
-		o = s.taboption('telegram', form.Flag, 'delete_after_notify', _('Delete SMS from SIM after Telegram delivery'),
-			_('Only when server sync is off. With server sync on, messages are deleted after the server stores them.'));
-		o.ucisection = 'telegram';
-		o.default = '0';
 
 		o = s.taboption('telegram', form.DummyValue, '_test_tg', _('Connection test'),
 			_('Checks the token and sends a test message to every allowed chat (uses the applied settings).'));
@@ -303,7 +348,7 @@ return view.extend({
 
 		/* ---- rules ---- */
 		s = m.section(form.GridSection, 'rule', _('Message rules'),
-			_('Decide what happens to incoming SMS. Rules are checked top to bottom; all matching rules apply. Sender patterns can use * (e.g. <code>+8801*</code> or <code>*bKash*</code>). Messages that match no rule go to the server and Telegram.'));
+			_('Exceptions on top of the Forwarding tab, e.g. keep bank OTPs on the SIM or auto-reply to a sender. Rules are checked top to bottom and all matching rules apply. Sender patterns can use * (e.g. <code>+8801*</code> or <code>*bKash*</code>).'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;

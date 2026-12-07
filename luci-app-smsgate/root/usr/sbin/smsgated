@@ -38,6 +38,29 @@ function delete_msg(C, m, s) {
 	return r.ok;
 }
 
+/*
+ * After forwarding: delete from the SIM once every chosen destination has the
+ * message (Forwarding -> "After delivery"). Messages that go nowhere follow
+ * Forwarding -> "Messages that go nowhere".
+ */
+function wants(C, d) {
+	return {
+		srv: C.server.enabled && d.server,
+		tg: C.telegram.enabled && d.telegram
+	};
+}
+
+function settle(C, m, s, d) {
+	if (s.done || d.keep)
+		return false;
+	let w = wants(C, d);
+	if (!w.srv && !w.tg)
+		return C.forward.unmatched == 'delete' && delete_msg(C, m, s);
+	if ((w.srv && !s.srv) || (w.tg && !s.tg))
+		return false;
+	return C.forward.after == 'delete' && delete_msg(C, m, s);
+}
+
 function process_inbox(C, st) {
 	let msgs;
 	try {
@@ -84,7 +107,7 @@ function process_inbox(C, st) {
 			sg.hist_add(C, {
 				type: 'in', uid: m.uid, peer: m.sender, text: m.text, sms_ts: m.ts,
 				partial: m.partial, rules: d.matched, on_modem: true,
-				server: (C.server.enabled && d.server) ? 'pending' : null
+				server: wants(C, d).srv ? 'pending' : null
 			});
 			sg.event('sms_in', `SMS from ${m.sender}${length(d.matched) ? ' (rules: ' + join(', ', d.matched) + ')' : ''}`);
 			/* at most one auto-reply per number per hour, so two gateways can't loop */
@@ -106,7 +129,8 @@ function process_inbox(C, st) {
 			continue;
 		}
 
-		if (C.telegram.enabled && C.telegram.notify_sms && d.telegram && !s.tg) {
+		let w = wants(C, d);
+		if (w.tg && !s.tg) {
 			if (tg.notify_sms(C, m)) {
 				s.tg = true;
 				changed = true;
@@ -114,12 +138,10 @@ function process_inbox(C, st) {
 			}
 		}
 
-		let via_server = C.server.enabled && d.server;
-		if (via_server && !s.srv)
+		if (w.srv && !s.srv)
 			push(batch, m);
-
-		if (!via_server && C.telegram.delete_after_notify && s.tg && !d.keep)
-			if (delete_msg(C, m, s)) changed = true;
+		else if (settle(C, m, s, d))
+			changed = true;
 	}
 
 	if (length(batch)) {
@@ -132,8 +154,7 @@ function process_inbox(C, st) {
 				s.srv = true;
 				changed = true;
 				sg.hist_update(C, { uid }, { server: 'stored' });
-				if (C.server.delete_on_ok && !decisions[uid]?.keep)
-					delete_msg(C, m, s);
+				settle(C, m, s, decisions[uid]);
 			}
 			sg.event('server', `Forwarded ${length(r.stored)} of ${length(batch)} SMS to the server`);
 		}
@@ -169,24 +190,26 @@ function process_inbox(C, st) {
 /* jobs from the server (pull mode)                                    */
 /* ------------------------------------------------------------------ */
 
-let cached_status = null, cached_at = 0;
+let cached_status = null, cached_at = 0, unsent_results = [];
 
 function pull_jobs(C, wait) {
 	if (!cached_status || time() - cached_at > 120) {
 		try { cached_status = sg.modem_status(C); } catch (e) { cached_status = { ok: false }; }
 		cached_at = time();
 	}
-	let r = srv.poll(C, cached_status, wait);
+	/* results that could not be reported earlier go along with this poll */
+	let r = srv.poll(C, cached_status, wait, unsent_results);
 	if (!r.ok)
 		return { ok: false, jobs: 0 };
+	unsent_results = [];
 	let results = [];
 	for (let job in r.jobs) {
 		let res = srv.run_job(C, job);
 		push(results, res);
 		sg.event('server', `Job ${job.id} (${job.type}) ${res.ok ? 'done' : 'failed: ' + res.error}`);
 	}
-	if (length(results))
-		srv.results(C, results);
+	if (length(results) && !srv.results(C, results).ok)
+		unsent_results = results;
 	return { ok: true, jobs: length(results) };
 }
 
