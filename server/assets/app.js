@@ -522,7 +522,17 @@
 	function ussd(root) {
 		const uf = $('#ussd-form', root);
 		if (!uf) return;
-		const log = $('#ussd-log', root), code = $('#ussd-code', root), btn = $('button', uf);
+		const log = $('#ussd-log', root), code = $('#ussd-code', root), btn = $('button:not([type=button])', uf);
+		const sel = $('select[name=device]', uf);
+		const multi = !!sel;
+		const devName = () => sel ? sel.options[sel.selectedIndex].text : 'the device';
+		let session = null;   // device of an open USSD menu: replies must go to the same SIM
+		const lock = (dev) => {
+			session = dev;
+			if (!sel) return;
+			if (dev) sel.value = dev;
+			sel.disabled = !!dev;
+		};
 		const add = (cls, text) => {
 			const d = document.createElement('div'); d.className = cls; d.textContent = text;
 			log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
@@ -531,9 +541,14 @@
 			if (!value) return;
 			dirty = true;
 			$('.hint', log)?.remove();
-			if (value !== '__cancel') add('q', value);
-			const wait = add('a wait', 'Waiting for the router');
-			const fd = new FormData(uf); fd.set('a', 'ussd'); fd.set('code', value); fd.set('csrf', csrf());
+			const dev = session || sel?.value || '';
+			const name = devName();
+			if (value !== '__cancel') add('q', multi ? `${value}  (${name})` : value);
+			const wait = add('a wait', multi ? `Waiting for ${name}` : 'Waiting for the device');
+			wait.dataset.dev = dev;
+			const fd = new FormData(); fd.set('a', 'ussd'); fd.set('code', value); fd.set('csrf', csrf());
+			if (dev) fd.set('device', dev);
+			if (value === '__cancel') lock(null);
 			btn.disabled = true;
 			fetch('?', { method: 'POST', body: fd, credentials: 'same-origin' }).then((r) => r.json()).then((d) => {
 				if (!d.ok) throw new Error(d.error || 'Not sent');
@@ -547,16 +562,18 @@
 				if (!el.isConnected) return;
 				if (j.status === 'done') {
 					const asks = j.result?.session === 1;
+					lock(asks ? el.dataset.dev : null);
 					el.className = 'a' + (asks ? ' ask' : '');
 					el.textContent = (j.result?.text || (j.type === 'ussd_cancel' ? 'Session ended.' : 'No text in the answer.')) + (asks ? '\n\nType your answer and press Dial.' : '');
 					btn.disabled = false;
 					cache.clear();
 				} else if (j.status === 'failed') {
+					lock(null);
 					el.className = 'a err'; el.textContent = j.error || 'Failed'; btn.disabled = false;
 				} else if (Date.now() - start > 120000) {
 					el.className = 'a err'; el.textContent = 'The router has not picked this up yet. It runs it on its next check.'; btn.disabled = false;
 				} else {
-					el.textContent = j.status === 'queued' ? 'Waiting for the router' : 'Dialling';
+					el.textContent = j.status === 'queued' ? (multi ? `Waiting for ${devName()}` : 'Waiting for the device') : 'Dialling';
 					setTimeout(() => poll(id, el, start), 1000);
 				}
 			}).catch(() => setTimeout(() => poll(id, el, start), 3000));

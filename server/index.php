@@ -525,11 +525,11 @@ function job_pill(string $s, string $type = 'sms'): string
 	return '<span class="pill ' . ($map[$s] ?? '') . '">' . h($label[$s] ?? $s) . '</span>';
 }
 
-function device_select(string $sel = ''): string
+function device_select(string $sel = '', string $label = 'Send from'): string
 {
 	if (!multi_dev())
 		return '';
-	$o = '<label class="select" title="Send from"><span class="sr">Send from</span>' . icon('layers') . '<select name="device">';
+	$o = '<label class="select" title="' . h($label) . '"><span class="sr">' . h($label) . '</span>' . icon('layers') . '<select name="device">';
 	foreach (dev_info() as $id => $d)
 		$o .= '<option value="' . h($id) . '"' . ($sel === $id ? ' selected' : '') . '>' . h($d['name']) . '</option>';
 	return $o . '</select></label>';
@@ -740,7 +740,7 @@ case 'ussd': {
 	<div class="cols">
 	<section class="panel ussd-panel" id="ussd">
 		<div class="screen" id="ussd-log"><p class="hint">Dial a code to check your balance or open the operator menu. When the network asks a question, type the option number and send it.</p></div>
-		<form class="dial" id="ussd-form"><?= csrf_field() ?><?= device_select() ?>
+		<form class="dial" id="ussd-form"><?= csrf_field() ?><?= device_select('', 'Dial from') ?>
 			<input name="code" id="ussd-code" inputmode="tel" placeholder="*566#" required pattern="[0-9*#+]{1,64}" autocomplete="off" aria-label="USSD code">
 			<button class="btn primary">Dial</button>
 		</form>

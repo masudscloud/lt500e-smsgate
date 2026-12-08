@@ -280,7 +280,10 @@ time{color:var(--muted);font-size:12.5px;white-space:nowrap;font-variant-numeric
 .dial{display:flex;gap:8px;margin-top:12px}
 .dial .btn{height:46px}
 .dial input{font-size:18px;letter-spacing:.06em;font-variant-numeric:tabular-nums}
-.dial .select{max-width:170px;flex:none}
+.dial{flex-wrap:wrap}
+.dial .select{flex:0 0 220px}
+.dial input[name=code]{flex:1;min-width:120px}
+.dial select:disabled{opacity:1;background:var(--accent-soft);color:var(--ink)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .chip{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-size:14px;letter-spacing:.02em;transition:border-color .15s,color .15s,transform .1s}
 .chip:hover{border-color:var(--accent);color:var(--accent)}
@@ -394,7 +397,7 @@ body.auth{display:grid;place-items:center;padding:20px;background:radial-gradien
 	.conv-new h2{display:none}
 	.bubble{max-width:86%}
 	.bubble-del{opacity:.6}
-	.dial .select{max-width:120px}
+	.dial .select{flex:1 1 100%}
 	.inline-form{flex-direction:column}
 	.sk-row{padding:13px 16px}
 }
