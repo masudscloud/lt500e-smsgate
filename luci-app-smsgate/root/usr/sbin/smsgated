@@ -217,7 +217,7 @@ function pull_jobs(C, wait) {
 
 /*
  * Separate process ("smsgated jobs"): with instant delivery the server keeps
- * each poll open for up to 25 s and answers as soon as a job is queued, so
+ * each poll open for up to 50 s and answers as soon as a job is queued, so
  * jobs start within about a second while the router makes only a few
  * requests per minute. Otherwise it polls every pull_interval seconds.
  */
@@ -232,7 +232,7 @@ function jobs_loop() {
 		}
 		let t0 = time();
 		let r;
-		try { r = pull_jobs(C, C.server.instant ? 25 : 0); }
+		try { r = pull_jobs(C, C.server.instant ? 50 : 0); }
 		catch (e) { r = { ok: false }; sg.event('error', `Job polling: ${e}`); }
 
 		if (!r.ok) {

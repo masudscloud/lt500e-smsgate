@@ -69,8 +69,7 @@ return view.extend({
 		};
 		input.addEventListener('keydown', ev => { if (ev.key == 'Enter') { ev.preventDefault(); go(); } });
 
-		return E('div', { 'class': 'cbi-section sg-wrap' }, [
-			E('h3', {}, _('Modem console')),
+		return E('div', { 'class': 'cbi-value', 'style': 'display:block' }, [
 			E('div', { 'class': 'cbi-section-descr' }, _('For troubleshooting. Wrong commands can change modem settings - only use commands you know.')),
 			term,
 			E('div', { 'class': 'sg-row', 'style': 'margin-top:8px' }, [
@@ -95,7 +94,11 @@ return view.extend({
 		s.tab('forward', _('Forwarding'));
 		s.tab('server', _('Server API'));
 		s.tab('telegram', _('Telegram bot'));
+		s.tab('rules', _('Message rules'));
+		s.tab('shortcuts', _('USSD shortcuts'));
 		s.tab('advanced', _('Advanced'));
+		s.tab('console', _('Modem console'));
+		const main = s;
 
 		/* ---- general ---- */
 		o = s.taboption('general', form.DummyValue, '_how');
@@ -105,7 +108,7 @@ return view.extend({
 			_('1. A new SMS arrives on the SIM. The router notices it (see <i>New SMS detection</i> below).') + '<br>' +
 			_('2. The <b>Forwarding</b> tab decides where it goes: your server, Telegram, both or nowhere, and whether it is then deleted from the SIM.') + '<br>' +
 			_('3. Your server can also send SMS and dial USSD through the router (<b>Server API</b> tab), and so can Telegram (<b>Telegram bot</b> tab).') + '<br>' +
-			_('Watching the SIM happens inside the router and uses no internet data. Only forwarding a message and fetching jobs from the server use data.') +
+			_('Watching the SIM happens inside the router and costs nothing. Forwarding messages, fetching jobs from the server and the Telegram bot use the router\'s internet connection - whichever is active: the Wi-Fi uplink, the WAN port or the SIM\'s mobile data.') +
 			'</div>';
 
 		o = s.taboption('general', form.Flag, 'enabled', _('Enable SMS gateway'),
@@ -269,7 +272,7 @@ return view.extend({
 		o.depends({ jobs: '1' });
 
 		o = s.taboption('server', form.ListValue, 'instant', _('Check for jobs'),
-			_('<b>Instantly</b>: the router keeps one request open and the server answers the moment a job is queued - jobs start within about a second using about two requests a minute. <b>Every few seconds</b>: one request each interval; 1 second means about 86,000 requests (roughly 500 MB) a day.'));
+			_('<b>Instantly</b>: the router keeps one request open and the server answers the moment a job is queued, so jobs start within about a second. When idle this is one request every 50 seconds - about 1,700 a day, roughly 5-10 MB. <b>Every few seconds</b>: one request each interval; 1 second means about 86,000 requests (roughly 500 MB) a day.'));
 		o.ucisection = 'server';
 		o.value('1', _('Instantly (recommended)'));
 		o.value('0', _('Every few seconds'));
@@ -303,7 +306,7 @@ return view.extend({
 		o = s.taboption('telegram', form.DummyValue, '_tg_help');
 		o.rawhtml = true;
 		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
-			_('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send and dial USSD from your phone.') +
+			_('How it works without a public IP: the router keeps one request open to Telegram and Telegram answers it the moment you send a message or press a button; the router then replies. When idle this is one request every 50 seconds - about 1,700 a day, roughly 5-10 MB.') + '<br><br>' + _('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send and dial USSD from your phone.') +
 			'</div>';
 
 		o = s.taboption('telegram', form.Flag, 'tg_enabled', _('Enable Telegram bot'));
@@ -378,8 +381,9 @@ return view.extend({
 		o.placeholder = 'https://api.telegram.org';
 
 		/* ---- rules ---- */
-		s = m.section(form.GridSection, 'rule', _('Message rules'),
+		o = main.taboption('rules', form.SectionValue, '_rules', form.GridSection, 'rule', null,
 			_('Exceptions on top of the Forwarding tab, e.g. keep bank OTPs on the SIM or auto-reply to a sender. Rules are checked top to bottom and all matching rules apply. Sender patterns can use * (e.g. <code>+8801*</code> or <code>*bKash*</code>).'));
+		s = o.subsection;
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;
@@ -421,8 +425,9 @@ return view.extend({
 		o.modalonly = true;
 
 		/* ---- USSD shortcuts ---- */
-		s = m.section(form.GridSection, 'preset', _('USSD shortcuts'),
+		o = main.taboption('shortcuts', form.SectionValue, '_shortcuts', form.GridSection, 'preset', null,
 			_('One-tap codes on the USSD page and in the Telegram bot.'));
+		s = o.subsection;
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;
@@ -440,10 +445,13 @@ return view.extend({
 			return sg.validUssd(v) ? true : _('Digits, * and # only');
 		};
 
+		/* ---- modem console ---- */
+		o = main.taboption('console', form.DummyValue, '_console');
+		o.render = () => this.renderAtConsole();
+
 		return m.render().then(node => E('div', { 'class': 'sg-wrap' }, [
 			status ? sg.statusBar(status) : '',
-			node,
-			this.renderAtConsole()
+			node
 		]));
 	}
 });
