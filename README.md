@@ -31,8 +31,9 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 
 **Telegram bot**: new SMS arrive with *Reply* and *Delete* buttons. The bot also has `/inbox`, guided `/send`, `/ussd` with menu replies and shortcut buttons and `/status`. Only the chat IDs you allow can use it.
 
-**Server dashboard** (PHP 7.4+, MySQL/MariaDB)
-- Pages: messages, compose, USSD console, outbox and job status, device status.
+**Server dashboard** (PHP 7.4+, MySQL/MariaDB), installable as an app on phones and desktops
+- Messages, compose, USSD console, outbox with job status, router status. Pages switch without reloading, and on phones the main sections sit in a bottom bar.
+- Light and dark theme. Works over HTTPS as an installable app ("Install app" in Settings, or the browser's install button).
 - API keys for your own apps, and a signed webhook for every new SMS.
 
 ## Install on the router

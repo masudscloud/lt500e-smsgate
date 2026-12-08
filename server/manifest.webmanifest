@@ -1,0 +1,21 @@
+{
+	"name": "SMS Gateway",
+	"short_name": "SMS Gateway",
+	"description": "Read and send SMS and dial USSD through your router.",
+	"start_url": "./?p=dashboard",
+	"scope": "./",
+	"display": "standalone",
+	"background_color": "#f2f5f4",
+	"theme_color": "#0f7b6c",
+	"icons": [
+		{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+		{ "src": "assets/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+		{ "src": "assets/icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+	],
+	"shortcuts": [
+		{ "name": "Messages", "url": "./?p=inbox" },
+		{ "name": "New message", "url": "./?p=inbox&peer=__new" },
+		{ "name": "USSD", "url": "./?p=ussd" }
+	]
+}
