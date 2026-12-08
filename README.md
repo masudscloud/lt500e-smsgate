@@ -33,8 +33,11 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 
 **Server dashboard** (PHP 7.4+, MySQL/MariaDB), installable as an app on phones and desktops
 - Messages, compose, USSD console, outbox with job status, router status. Pages switch without reloading, and on phones the main sections sit in a bottom bar.
+- Feels instant: a tap shows the page from memory (or a loading skeleton the first time) and the fresh copy is swapped in quietly. The main pages are loaded ahead, and replies and deletions show up before the server answers.
+- Several routers: messages and the outbox can be filtered by router, each conversation belongs to the router it came in on, and replies go out through that router. Each router has a notes box (SIM number, what it is used for).
 - Light and dark theme. Works over HTTPS as an installable app ("Install app" in Settings, or the browser's install button).
 - API keys for your own apps, and a signed webhook for every new SMS.
+- Security: hashed password and API keys, CSRF tokens, signed router requests with replay protection, sign-in lockout after 8 failed attempts per address (15 minutes), and strict browser headers (Content-Security-Policy, HSTS on HTTPS, no framing).
 
 ## Install on the router
 
@@ -62,7 +65,7 @@ Requirements: PHP 7.4 or newer with `pdo_mysql` and `curl`, and MySQL or MariaDB
 3. Copy `config.sample.php` to `config.php` and enter the database details. The tables are created automatically.
 4. Open `https://example.com/smsgate/` and create your admin account.
 5. In LuCI go to **Settings → Server API**. Enable it, enter `https://example.com/smsgate/api.php` and press *Generate new secret*. Then **Save & Apply**.
-6. On the dashboard go to **Devices** and add the router with the same *Device ID* and *Shared secret*. Back in LuCI, *Test server* should report success.
+6. On the dashboard go to **Routers** and add the router with the same *Device ID* and *Shared secret*. Back in LuCI, *Test server* should report success.
 
 On Apache the included `.htaccess` protects `config.php` and `lib/`. On nginx add:
 ```nginx
@@ -113,6 +116,10 @@ UCODE_LIB=/usr/local/lib/ucode tests/run.sh
 
 The package contains no compiled code, so GitHub Actions packs it directly with apk-tools ([`scripts/mkapk.sh`](scripts/mkapk.sh)). The result has the same layout as an OpenWrt SDK build. `luci-app-smsgate/Makefile` is a normal LuCI package Makefile, so the app also builds inside an OpenWrt tree or the SDK (`feeds/luci`).
 
+Icons: `scripts/mkicons.py` builds `server/lib/icons.php` from the npm package `lucide-static`.
+
 ## License
 
 GPL-2.0-only. Copyright © 2026 Masud Rana.
+
+The dashboard bundles the Inter and Hind Siliguri fonts (SIL Open Font License 1.1) and Lucide icons (ISC); their licences are in `server/assets/`.

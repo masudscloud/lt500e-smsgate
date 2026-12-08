@@ -1,12 +1,13 @@
 /* SMS Gateway - service worker: makes the dashboard installable and keeps
  * its shell (styles, script, font, icons) available offline. Pages and the
  * API always come from the network, so data is never stale. */
-const CACHE = 'smsgate-shell-v2';
+const CACHE = 'smsgate-shell-v3';
 const SHELL = [
 	'offline.html',
 	'assets/app.css',
 	'assets/app.js',
-	'assets/fonts/manrope.woff2',
+	'assets/fonts/inter.woff2',
+	'assets/fonts/hind-400.woff2',
 	'assets/icons/icon.svg',
 	'assets/icons/icon-192.png'
 ];

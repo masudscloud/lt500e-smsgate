@@ -13,7 +13,7 @@ if (PHP_SAPI !== 'cli' && basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basena
 	exit;
 }
 
-const SG_VERSION = '1.1.0';
+const SG_VERSION = '1.2.0';
 
 function sg_config(): array
 {
@@ -63,8 +63,19 @@ function now_utc(): string
 	return gmdate('Y-m-d H:i:s');
 }
 
+const SG_SCHEMA = 2;
+
+/* creates/updates the tables; skipped (one cheap query) when already current */
 function migrate(PDO $pdo): void
 {
+	try {
+		$cur = (int)$pdo->query("SELECT v FROM sg_settings WHERE k = 'schema'")->fetchColumn();
+	} catch (PDOException $e) {
+		$cur = 0;
+	}
+	if ($cur >= SG_SCHEMA)
+		return;
+
 	$sqlite = explode(':', sg_config()['db_dsn'], 2)[0] === 'sqlite';
 	$ai = $sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY';
 	$tail = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
@@ -140,9 +151,29 @@ function migrate(PDO $pdo): void
 		'CREATE INDEX sg_jobs_poll ON sg_jobs (device_id, status)',
 		'CREATE INDEX sg_msg_time ON sg_messages (received_at)',
 		'CREATE INDEX sg_evt_time ON sg_events (created_at)',
+		'CREATE INDEX sg_msg_dev ON sg_messages (device_id, sender)',
+		'ALTER TABLE sg_devices ADD COLUMN notes TEXT NULL',
+		'CREATE TABLE IF NOT EXISTS sg_login_fail (ip VARCHAR(64) NOT NULL, at DATETIME NOT NULL)',
 	] as $sql) {
 		try { $pdo->exec($sql); } catch (PDOException $e) { /* exists */ }
 	}
+	$pdo->prepare('DELETE FROM sg_settings WHERE k = ?')->execute(['schema']);
+	$pdo->prepare('INSERT INTO sg_settings (k, v) VALUES (?, ?)')->execute(['schema', (string)SG_SCHEMA]);
+}
+
+/* sign-in throttling: 8 failures per address in 15 minutes locks it for that window */
+function login_blocked(string $ip): bool
+{
+	$since = gmdate('Y-m-d H:i:s', time() - 900);
+	db()->prepare('DELETE FROM sg_login_fail WHERE at < ?')->execute([$since]);
+	$st = db()->prepare('SELECT COUNT(*) FROM sg_login_fail WHERE ip = ?');
+	$st->execute([$ip]);
+	return (int)$st->fetchColumn() >= 8;
+}
+
+function login_failed(string $ip): void
+{
+	db()->prepare('INSERT INTO sg_login_fail (ip, at) VALUES (?, ?)')->execute([$ip, now_utc()]);
 }
 
 function setting(string $k, ?string $default = null): ?string
