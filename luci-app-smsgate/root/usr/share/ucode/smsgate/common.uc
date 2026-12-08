@@ -212,6 +212,8 @@ export function config() {
 			jobs: bool(s.jobs, true),
 			instant: bool(s.instant, true),
 			pull_interval: max(1, int_or(s.pull_interval, 20)),
+			/* long poll: how long the server may hold a check open */
+			poll_wait: min(300, max(10, int_or(s.poll_wait, 50))),
 			push_port: int_or(s.push_port, 8765),
 			insecure: bool(s.insecure, false)
 		},
@@ -220,6 +222,9 @@ export function config() {
 			token: t.token ?? '',
 			chats: filter(chats, (x) => x != null && x != ''),
 			notify_errors: bool(t.notify_errors, true),
+			/* off: the bot only sends you new SMS and never polls Telegram */
+			commands: bool(t.commands, true),
+			poll_wait: min(300, max(10, int_or(t.poll_wait, 50))),
 			api_base: t.api_base || 'https://api.telegram.org'
 		},
 		forward: {

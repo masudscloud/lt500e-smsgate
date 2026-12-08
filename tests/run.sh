@@ -112,6 +112,7 @@ import json; p='$T/uci.json'; d=json.load(open(p)); s=d['smsgate']
 s['server'].update(enabled='1', url='$B/api.php', mode='pull')
 s['telegram'].update(enabled='1', token='TEST', api_base='http://127.0.0.1:8098/tg')
 s['forward'].update(server='list', server_senders='01711000001, bKash', telegram='others', after='delete', unmatched='delete')
+s['telegram'].update(commands='0')
 json.dump(d, open(p, 'w'))"
 : > $T/tg.log
 $UCODE $ROOT/usr/sbin/smsgated once
@@ -119,6 +120,7 @@ SENDERS=$(api "$B/api.php?action=messages" | py "import sys,json;print(','.join(
 check "server got only the listed senders (number matched without +88)" '[ "$SENDERS" = "+8801711000001,bKash" ]'
 check "unlisted sender went to Telegram" "grep -q 'first part' $T/tg.log"
 check "listed senders were not sent to Telegram" "! grep -q 'Hello from Dhaka' $T/tg.log"
+check "with commands off, notifications carry no buttons" "! grep -q inline_keyboard $T/tg.log"
 LEFT=$(modem "print(','.join(sorted(m['sender'] for m in d['sms'])))")
 check "delivered messages deleted, keep-rule and partial stay" '[ "$LEFT" = "+8801911000003,bKash" ]'
 

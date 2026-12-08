@@ -232,7 +232,7 @@ function jobs_loop() {
 		}
 		let t0 = time();
 		let r;
-		try { r = pull_jobs(C, C.server.instant ? 50 : 0); }
+		try { r = pull_jobs(C, C.server.instant ? C.server.poll_wait : 0); }
 		catch (e) { r = { ok: false }; sg.event('error', `Job polling: ${e}`); }
 
 		if (!r.ok) {
@@ -387,7 +387,7 @@ function telegram_loop() {
 
 	while (true) {
 		let C = sg.config();
-		if (!C.enabled || !C.telegram.enabled) {
+		if (!C.enabled || !C.telegram.enabled || !C.telegram.commands) {
 			sleep(15000);
 			continue;
 		}
@@ -395,7 +395,7 @@ function telegram_loop() {
 			commands_set = tg.set_commands(C).ok;
 		}
 
-		let r = tg.get_updates(C, offset, 50);
+		let r = tg.get_updates(C, offset, C.telegram.poll_wait);
 		if (!r.ok) {
 			if (r.error != last_err)
 				sg.event('error', `Telegram: ${r.error}`);

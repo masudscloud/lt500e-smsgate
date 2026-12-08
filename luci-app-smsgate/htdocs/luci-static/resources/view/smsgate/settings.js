@@ -281,6 +281,15 @@ return view.extend({
 		o.depends({ jobs: '1', mode: 'pull' });
 		o.depends({ jobs: '1', mode: 'both' });
 
+		o = s.taboption('server', form.Value, 'srv_poll_wait', _('Keep each check open up to'),
+			_('seconds (10-300). Jobs still arrive instantly; a longer wait only means fewer requests while nothing happens: 50 s is about 1,700 requests a day, 300 s about 290. Your web server must allow requests this long (aaPanel allows 300 s; plain nginx 60 s unless fastcgi_read_timeout is raised).'));
+		o.ucisection = 'server';
+		o.ucioption = 'poll_wait';
+		o.datatype = 'range(10,300)';
+		o.placeholder = '50';
+		o.depends({ jobs: '1', mode: 'pull', instant: '1' });
+		o.depends({ jobs: '1', mode: 'both', instant: '1' });
+
 		o = s.taboption('server', form.Value, 'pull_interval', _('Check every'), _('seconds'));
 		o.ucisection = 'server';
 		o.datatype = 'range(1,3600)';
@@ -306,13 +315,28 @@ return view.extend({
 		o = s.taboption('telegram', form.DummyValue, '_tg_help');
 		o.rawhtml = true;
 		o.cfgvalue = () => '<div class="cbi-section-descr" style="margin:0">' +
-			_('How it works without a public IP: the router keeps one request open to Telegram and Telegram answers it the moment you send a message or press a button; the router then replies. When idle this is one request every 50 seconds - about 1,700 a day, roughly 5-10 MB.') + '<br><br>' + _('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send and dial USSD from your phone.') +
+			_('How it works without a public IP: the router itself opens the connection to Telegram. New SMS are sent out right away. For commands and buttons the router keeps one request open and Telegram answers it the moment you press something.') + '<br><br>' + _('Create a bot with <b>@BotFather</b> in Telegram (/newbot) and paste its token here. Then open your bot and send <code>/start</code>: it replies with your chat id. Add that id below and Save & Apply. The bot then forwards new SMS and lets you read, send and dial USSD from your phone.') +
 			'</div>';
 
 		o = s.taboption('telegram', form.Flag, 'tg_enabled', _('Enable Telegram bot'));
 		o.ucisection = 'telegram';
 		o.ucioption = 'enabled';
 		o.rmempty = false;
+
+		o = s.taboption('telegram', form.Flag, 'commands', _('Accept commands and buttons'),
+			_('On: you can read, send and dial USSD from Telegram, and new-SMS messages get Reply/Delete buttons. The router keeps one request open to Telegram for this.') + '<br>' +
+			_('Off: the bot only sends you new SMS. The router contacts Telegram only when a message arrives - no requests at all while idle.'));
+		o.ucisection = 'telegram';
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('telegram', form.Value, 'tg_poll_wait', _('Keep the connection open up to'),
+			_('seconds (10-300). Commands still arrive instantly; a longer wait only means fewer requests while idle: 50 s is about 1,700 a day, 300 s about 290.'));
+		o.ucisection = 'telegram';
+		o.ucioption = 'poll_wait';
+		o.datatype = 'range(10,300)';
+		o.placeholder = '50';
+		o.depends('commands', '1');
 
 		o = s.taboption('telegram', form.Value, 'token', _('Bot token'));
 		o.ucisection = 'telegram';

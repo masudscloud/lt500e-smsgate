@@ -8,7 +8,7 @@ USE_PROCD=1
 PROG=/usr/sbin/smsgated
 
 start_service() {
-	local enabled tg_enabled tg_token srv_enabled srv_url srv_mode srv_jobs instant
+	local enabled tg_enabled tg_token tg_commands srv_enabled srv_url srv_mode srv_jobs instant
 	config_load smsgate
 	config_get_bool enabled main enabled 1
 	local detect
@@ -24,6 +24,7 @@ start_service() {
 	config_get_bool srv_jobs server jobs 1
 	config_get_bool tg_enabled telegram enabled 0
 	config_get tg_token telegram token ''
+	config_get_bool tg_commands telegram commands 1
 
 	$PROG sync >/dev/null 2>&1
 
@@ -54,7 +55,7 @@ start_service() {
 		procd_close_instance
 	fi
 
-	if [ "$tg_enabled" = 1 ] && [ -n "$tg_token" ]; then
+	if [ "$tg_enabled" = 1 ] && [ "$tg_commands" = 1 ] && [ -n "$tg_token" ]; then
 		procd_open_instance telegram
 		procd_set_param command $PROG telegram
 		procd_set_param respawn 3600 10 0

@@ -136,7 +136,11 @@ function router_results(string $id, $results): void
 
 function router_poll(array $dev, $status, int $wait = 0): array
 {
-	$wait = max(0, min(55, $wait));
+	$wait = max(0, min(300, $wait));
+	// stay inside PHP's own time limit when it is set
+	$limit = (int)ini_get('max_execution_time');
+	if ($limit > 0)
+		$wait = min($wait, max(0, $limit - 10));
 	if ($wait > 0) {
 		@set_time_limit($wait + 20);
 		ignore_user_abort(false);

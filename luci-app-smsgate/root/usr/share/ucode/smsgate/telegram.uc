@@ -71,7 +71,8 @@ export function notify_all(C, text, markup) {
 
 export function notify_sms(C, m) {
 	let head = `📩 New SMS${m.partial ? ' (incomplete)' : ''}\nFrom: ${m.sender}\nTime: ${m.ts ?? '-'}`;
-	let kb = { inline_keyboard: [[
+	/* buttons only work while the router listens for commands */
+	let kb = !C.telegram.commands ? null : { inline_keyboard: [[
 		...(sg.valid_number(m.sender) ? [ { text: '↩️ Reply', callback_data: `r:${m.sender}` } ] : []),
 		{ text: '🗑 Delete', callback_data: `d:${m.uid}` }
 	]] };
