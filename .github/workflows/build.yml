@@ -49,6 +49,8 @@ jobs:
 
   package:
     needs: test
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -73,9 +75,11 @@ jobs:
         run: |
           v=$(sed -n 's/^PKG_VERSION:=//p' luci-app-smsgate/Makefile)
           tar -czf "out/smsgate-server-$v.tar.gz" --transform 's,^server,smsgate-server,' server
-          (cd server && zip -qr "../out/smsgate-server-$v.zip" .)
-          # fixed name for .../releases/latest/download/luci-app-smsgate.apk (used by smsgate-update)
+          (cd server && zip -qr "../out/smsgate-server-$v.zip" . -x config.php)
+          fakeroot scripts/mkipk.sh out
+          # fixed names for .../releases/latest/download/... (used by install.sh and smsgate-update)
           cp out/luci-app-smsgate-*.apk out/luci-app-smsgate.apk
+          cp out/luci-app-smsgate_*_all.ipk out/luci-app-smsgate.ipk
 
       - uses: actions/upload-artifact@v4
         with:

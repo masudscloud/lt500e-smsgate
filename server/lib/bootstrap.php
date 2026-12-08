@@ -13,7 +13,7 @@ if (PHP_SAPI !== 'cli' && basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basena
 	exit;
 }
 
-const SG_VERSION = '1.2.0';
+const SG_VERSION = '1.3.0';
 
 function sg_config(): array
 {
@@ -63,7 +63,7 @@ function now_utc(): string
 	return gmdate('Y-m-d H:i:s');
 }
 
-const SG_SCHEMA = 2;
+const SG_SCHEMA = 3;
 
 /* creates/updates the tables; skipped (one cheap query) when already current */
 function migrate(PDO $pdo): void
@@ -154,6 +154,7 @@ function migrate(PDO $pdo): void
 		'CREATE INDEX sg_msg_dev ON sg_messages (device_id, sender)',
 		'ALTER TABLE sg_devices ADD COLUMN notes TEXT NULL',
 		'CREATE TABLE IF NOT EXISTS sg_login_fail (ip VARCHAR(64) NOT NULL, at DATETIME NOT NULL)',
+		"ALTER TABLE sg_devices ADD COLUMN type VARCHAR(16) NOT NULL DEFAULT 'router'",
 	] as $sql) {
 		try { $pdo->exec($sql); } catch (PDOException $e) { /* exists */ }
 	}

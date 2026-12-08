@@ -81,7 +81,7 @@ if ($admin_user === null) {
 			setting_set('webhook_secret', random_token(16));
 			session_regenerate_id(true);
 			$_SESSION['user'] = $u;
-			flash('Account created. Now add your router.');
+			flash('Account created. Now add your first device.');
 			go('devices');
 		}
 	}
@@ -179,15 +179,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		$push = trim((string)($_POST['push_url'] ?? '')) ?: null;
 		if (!preg_match('/^[A-Za-z0-9._-]{3,64}$/', $id) || strlen($secret) < 16) {
 			flash('Device id (3-64 letters/digits/._-) and a secret of at least 16 characters are required.', 'err');
-			go('devices');
+			go('devices', ['add' => 1]);
 		}
+		$type = isset(DEV_TYPES[$_POST['type'] ?? '']) ? (string)$_POST['type'] : 'router';
 		$notes = mb_substr(trim((string)($_POST['notes'] ?? '')), 0, 4000);
 		if (device_get($id)) {
-			db()->prepare('UPDATE sg_devices SET name = ?, secret = ?, mode = ?, push_url = ?, notes = ? WHERE id = ?')
-				->execute([trim((string)$_POST['name']), $secret, $mode, $push, $notes, $id]);
+			db()->prepare('UPDATE sg_devices SET name = ?, secret = ?, mode = ?, push_url = ?, notes = ?, type = ? WHERE id = ?')
+				->execute([trim((string)$_POST['name']), $secret, $mode, $push, $notes, $type, $id]);
 		} else {
-			db()->prepare('INSERT INTO sg_devices (id, name, secret, mode, push_url, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-				->execute([$id, trim((string)$_POST['name']), $secret, $mode, $push, $notes, now_utc()]);
+			db()->prepare('INSERT INTO sg_devices (id, name, secret, mode, push_url, notes, type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+				->execute([$id, trim((string)$_POST['name']), $secret, $mode, $push, $notes, $type, now_utc()]);
 		}
 		flash('Device saved.');
 		go('devices');
@@ -208,7 +209,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 	case 'device_ping':
 		$d = device_get((string)$_POST['id']);
 		$r = ($d && $d['push_url']) ? router_call($d, ['action' => 'ping'], 15) : ['ok' => false, 'error' => 'no push URL'];
-		flash($r['ok'] ?? false ? 'Router answered: version ' . ($r['version'] ?? '?') : 'Push test failed: ' . ($r['error'] ?? 'unknown'), ($r['ok'] ?? false) ? 'ok' : 'err');
+		flash($r['ok'] ?? false ? 'Device answered: version ' . ($r['version'] ?? '?') : 'Push test failed: ' . ($r['error'] ?? 'unknown'), ($r['ok'] ?? false) ? 'ok' : 'err');
 		go('devices');
 
 	case 'key_create':
@@ -306,7 +307,7 @@ function render_auth(string $mode): void
 	<form method="post" class="auth-card" data-native>
 		<div class="logo"><img src="assets/icons/icon.svg" alt="" width="52" height="52"></div>
 		<h1><?= $mode === 'setup' ? 'Set up your gateway' : 'Welcome back' ?></h1>
-		<p class="muted"><?= $mode === 'setup' ? 'Create the account you will use to manage your routers.' : 'Sign in to manage the SMS and USSD of your routers.' ?></p>
+		<p class="muted"><?= $mode === 'setup' ? 'Create the account you will use to manage your devices.' : 'Sign in to manage the SMS and USSD of your devices.' ?></p>
 		<?= flash_html() ?>
 		<?= csrf_field() ?>
 		<label class="field"><span>User name</span><input name="user" autocomplete="username" required autofocus></label>
@@ -316,6 +317,10 @@ function render_auth(string $mode): void
 	<div id="toasts"></div><script src="assets/app.js?v=<?= SG_VERSION ?>"></script></body></html><?php
 }
 
+const PAGE_THREADS = 40;   // conversations per page
+const PAGE_CONV = 60;      // messages per page in a conversation
+const PAGE_LOG = 50;       // outbox and activity rows per page
+
 const NAV_MAIN = [
 	'dashboard' => ['home', 'Home'],
 	'inbox'     => ['chat', 'Messages'],
@@ -323,7 +328,7 @@ const NAV_MAIN = [
 	'jobs'      => ['outbox', 'Outbox'],
 ];
 const NAV_MANAGE = [
-	'devices'  => ['router', 'Routers'],
+	'devices'  => ['router', 'Devices'],
 	'api'      => ['key', 'API & webhook'],
 	'events'   => ['activity', 'Activity'],
 	'settings' => ['sliders', 'Settings'],
@@ -337,44 +342,70 @@ function unread_count(): int
 	return $n;
 }
 
-/* router id => display name */
-function dev_names(): array
+/* the kinds of device that can deliver SMS to this server */
+const DEV_TYPES = [
+	'router' => ['router', 'Router', 'OpenWrt router with a 4G modem'],
+	'modem'  => ['usb', 'Modem', 'USB or serial modem on a computer'],
+	'phone'  => ['phone', 'Phone', 'Android phone running an SMS app'],
+	'server' => ['server', 'Server', 'Another server or SMS gateway'],
+	'other'  => ['box', 'Other', 'Anything that speaks the device API'],
+];
+
+function type_icon(?string $type): string
+{
+	return DEV_TYPES[$type ?? 'router'][0] ?? 'box';
+}
+
+/* device id => ['name' => ..., 'type' => ...] */
+function dev_info(): array
 {
 	static $m = null;
 	if ($m === null) {
 		$m = [];
 		foreach (devices_all() as $d)
-			$m[$d['id']] = $d['name'] ?: $d['id'];
+			$m[$d['id']] = ['name' => $d['name'] ?: $d['id'], 'type' => $d['type'] ?? 'router'];
 	}
 	return $m;
 }
 
+function dev_names(): array
+{
+	return array_map(function ($d) { return $d['name']; }, dev_info());
+}
+
 function multi_dev(): bool
 {
-	return count(dev_names()) > 1;
+	return count(dev_info()) > 1;
 }
 
-/* small router label, only shown when there is more than one router */
-function dev_tag(?string $id): string
+/* small device label, only shown when there is more than one device */
+function dev_tag(?string $id, bool $force = false): string
 {
-	if (!multi_dev() || $id === null || $id === '')
+	if ((!multi_dev() && !$force) || $id === null || $id === '')
 		return '';
-	return '<span class="tag">' . icon('router') . h(dev_names()[$id] ?? $id) . '</span>';
+	$d = dev_info()[$id] ?? ['name' => $id, 'type' => 'other'];
+	return '<span class="tag">' . icon(type_icon($d['type'])) . h($d['name']) . '</span>';
 }
 
-/* "All routers / Router A / Router B" chips */
+/* "All devices / Office router / Shop phone" chips */
 function dev_filter(string $page, string $cur, array $keep = []): string
 {
 	if (!multi_dev())
 		return '';
-	$o = '<nav class="filter" aria-label="Router">';
-	$all = ['' => 'All routers'] + dev_names();
-	foreach ($all as $id => $name) {
-		$q = ['p' => $page] + array_filter($keep, 'strlen') + ($id !== '' ? ['dev' => $id] : []);
-		$o .= '<a href="?' . h(http_build_query($q)) . '" class="' . ($cur === (string)$id ? 'on' : '') . '" data-title="' . h(NAV_MAIN[$page][1] ?? '') . '">'
-			. ($id === '' ? '' : icon('router')) . h($name) . '</a>';
-	}
+	$o = '<nav class="filter" aria-label="Device">';
+	$title = h(NAV_MAIN[$page][1] ?? '');
+	$q = ['p' => $page] + array_filter($keep, 'strlen');
+	$o .= '<a href="?' . h(http_build_query($q)) . '" class="' . ($cur === '' ? 'on' : '') . '" data-title="' . $title . '">' . icon('layers') . 'All devices</a>';
+	foreach (dev_info() as $id => $d)
+		$o .= '<a href="?' . h(http_build_query($q + ['dev' => $id])) . '" class="' . ($cur === (string)$id ? 'on' : '') . '" data-title="' . $title . '">'
+			. icon(type_icon($d['type'])) . h($d['name']) . '</a>';
 	return $o . '</nav>';
+}
+
+/* "Load more" link for paged lists; the app script loads it in place when it comes into view */
+function more_link(array $q, string $label = 'Load more', string $cls = ''): string
+{
+	return '<a class="more-link ' . $cls . '" data-more href="?' . h(http_build_query($q)) . '">' . h($label) . '</a>';
 }
 
 function nav_link(string $p, array $it, string $cur, string $extra = ''): string
@@ -473,7 +504,7 @@ function device_hero(array $d): string
 	ob_start(); ?>
 	<section class="hero <?= $on ? '' : 'off' ?>">
 		<div class="hero-head">
-			<span class="hero-name"><?= icon('router') ?><?= h($d['name'] ?: $d['id']) ?></span>
+			<span class="hero-name"><?= icon(type_icon($d['type'] ?? 'router')) ?><?= h($d['name'] ?: $d['id']) ?></span>
 			<span class="state"><span class="dot"></span><?= $on ? 'Online' : 'Offline' ?></span>
 		</div>
 		<div class="hero-signal"><?= signal_bars(isset($st['quality']) ? (int)$st['quality'] : null, 'big') ?>
@@ -498,22 +529,22 @@ function device_select(string $sel = ''): string
 {
 	if (!multi_dev())
 		return '';
-	$o = '<label class="select"><span class="sr">Router</span>' . icon('router') . '<select name="device">';
-	foreach (dev_names() as $id => $name)
-		$o .= '<option value="' . h($id) . '"' . ($sel === $id ? ' selected' : '') . '>' . h($name) . '</option>';
+	$o = '<label class="select" title="Send from"><span class="sr">Send from</span>' . icon('layers') . '<select name="device">';
+	foreach (dev_info() as $id => $d)
+		$o .= '<option value="' . h($id) . '"' . ($sel === $id ? ' selected' : '') . '>' . h($d['name']) . '</option>';
 	return $o . '</select></label>';
 }
 
-/* $device: fixed router (a reply goes out through the router the conversation came in on) */
-function compose_form(string $back, string $to = '', string $peer = '', string $device = ''): string
+/* $device: preselected device (a reply goes out through the device the last message came in on);
+ * $d: device filter of the open conversation, kept after sending */
+function compose_form(string $back, string $to = '', string $peer = '', string $device = '', string $d = ''): string
 {
 	ob_start(); ?>
 	<form method="post" class="compose" data-counter<?= $peer !== '' ? ' data-optimistic' : '' ?>>
 		<?= csrf_field() ?><input type="hidden" name="a" value="send"><input type="hidden" name="back" value="<?= h($back) ?>">
-		<?php if ($peer !== ''): ?><input type="hidden" name="peer" value="<?= h($peer) ?>"><input type="hidden" name="to" value="<?= h($to) ?>">
+		<?php if ($peer !== ''): ?><input type="hidden" name="peer" value="<?= h($peer) ?>"><input type="hidden" name="to" value="<?= h($to) ?>"><?php if ($d !== ''): ?><input type="hidden" name="d" value="<?= h($d) ?>"><?php endif; ?>
 		<?php else: ?><input name="to" type="tel" inputmode="tel" placeholder="Number, e.g. +8801XXXXXXXXX" value="<?= h($to) ?>" required pattern="\s*\+?[0-9 ]{3,24}\s*" aria-label="Number"><?php endif; ?>
-		<?php if ($device !== ''): ?><input type="hidden" name="device" value="<?= h($device) ?>"><input type="hidden" name="d" value="<?= h($device) ?>">
-		<?php else: echo device_select(); endif; ?>
+		<?= device_select($device) ?>
 		<div class="compose-row">
 			<textarea name="text" rows="1" placeholder="Message" required maxlength="2000" aria-label="Message"></textarea>
 			<button class="send-btn" aria-label="Send"><?= icon('send') ?></button>
@@ -555,8 +586,8 @@ case 'dashboard': {
 	$devs = devices_all();
 	layout_start('dashboard', 'Home', '', '<a class="icon-btn" href="?p=inbox&amp;peer=__new" data-title="New message" aria-label="New message">' . icon('pen') . '</a>');
 	if (!$devs) {
-		echo empty_state('router', 'Connect your router', 'Add the router once and its SMS will start arriving here.',
-			'<a class="btn primary" href="?p=devices" data-title="Routers">' . icon('plus') . 'Add router</a>');
+		echo empty_state('router', 'Connect your first device', 'Add a router, modem or phone once and its SMS will start arriving here.',
+			'<a class="btn primary" href="?p=devices&amp;add=1" data-title="Add device">' . icon('plus') . 'Add device</a>');
 		layout_end();
 		break;
 	}
@@ -581,7 +612,7 @@ case 'dashboard': {
 			<?php $rows = db()->query('SELECT * FROM sg_messages ORDER BY id DESC LIMIT 6')->fetchAll();
 			if (!$rows) echo '<p class="muted pad">Nothing received yet. New SMS show up here within seconds.</p>';
 			foreach ($rows as $m): ?>
-			<a class="row-link <?= $m['is_read'] ? '' : 'unread' ?>" href="?<?= h(http_build_query(['p' => 'inbox', 'peer' => $m['sender'], 'd' => $m['device_id']])) ?>" data-title="<?= h($m['sender']) ?>">
+			<a class="row-link <?= $m['is_read'] ? '' : 'unread' ?>" href="?<?= h(http_build_query(['p' => 'inbox', 'peer' => $m['sender']])) ?>" data-title="<?= h($m['sender']) ?>">
 				<?= avatar($m['sender']) ?>
 				<span class="row-main"><span class="row-title"><b><?= h($m['sender']) ?></b><?= dev_tag($m['device_id']) ?></span><span class="snippet"><?= h(mb_strimwidth($m['body'], 0, 90, '…')) ?></span></span>
 				<time><?= h(local_time($m['received_at'], 'H:i')) ?></time>
@@ -600,22 +631,29 @@ case 'dashboard': {
 case 'inbox': {
 	$q = trim((string)($_GET['q'] ?? ''));
 	$peer = (string)($_GET['peer'] ?? '');
-	$dev = (string)($_GET['dev'] ?? '');            // list filter
-	$cd = (string)($_GET['d'] ?? '');               // router of the open conversation
-	if (!isset(dev_names()[$dev])) $dev = '';
-	if (!isset(dev_names()[$cd])) $cd = '';
+	$dev = (string)($_GET['dev'] ?? '');            // list filter: one device, or all
+	$before = (int)($_GET['before'] ?? 0);          // threads paging (message id)
+	$before_ts = (string)($_GET['before_ts'] ?? ''); // conversation paging (time)
+	if (!isset(dev_info()[$dev])) $dev = '';
+	$cd = isset(dev_info()[(string)($_GET['d'] ?? '')]) ? (string)$_GET['d'] : $dev;   // device of the open conversation
 	$keep = ['dev' => $dev, 'q' => $q];
 	$title = $peer === '__new' ? 'New message' : ($peer !== '' ? $peer : 'Messages');
 	layout_start('inbox', $title, $peer !== '' ? '?' . http_build_query(['p' => 'inbox'] + array_filter($keep, 'strlen')) : '',
 		$peer === '' ? '<a class="icon-btn" href="?p=inbox&amp;peer=__new" data-title="New message" aria-label="New message">' . icon('pen') . '</a>' : '');
 
+	/* one thread per sender; with "All devices" a sender that wrote to several SIMs is still one thread */
 	$where = []; $args = [];
 	if ($dev !== '') { $where[] = 'device_id = ?'; $args[] = $dev; }
 	if ($q !== '') { $where[] = '(sender LIKE ? OR body LIKE ?)'; $args[] = "%$q%"; $args[] = "%$q%"; }
-	$st = db()->prepare('SELECT device_id, sender, MAX(id) AS last_id, SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread
-		FROM sg_messages' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' GROUP BY device_id, sender ORDER BY last_id DESC LIMIT 200');
+	$having = '';
+	if ($before > 0) $having = ' HAVING MAX(id) < ' . $before;   // an int, inlined: SQLite compares a bound text value differently
+	$st = db()->prepare('SELECT sender, MAX(id) AS last_id, SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread,
+		COUNT(DISTINCT device_id) AS ndev, MIN(device_id) AS dev1
+		FROM sg_messages' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' GROUP BY sender' . $having . ' ORDER BY last_id DESC LIMIT ' . (PAGE_THREADS + 1));
 	$st->execute($args);
 	$threads = $st->fetchAll();
+	$more = count($threads) > PAGE_THREADS;
+	$threads = array_slice($threads, 0, PAGE_THREADS);
 	$last = db()->prepare('SELECT body, received_at FROM sg_messages WHERE id = ?');
 	?>
 	<div class="chat <?= $peer !== '' ? 'open' : '' ?>">
@@ -624,35 +662,56 @@ case 'inbox': {
 			<form class="search" role="search"><input type="hidden" name="p" value="inbox"><?php if ($dev !== ''): ?><input type="hidden" name="dev" value="<?= h($dev) ?>"><?php endif; ?><?= icon('search') ?><input name="q" type="search" value="<?= h($q) ?>" placeholder="Search number or text" aria-label="Search"></form>
 			<?= dev_filter('inbox', $dev, ['q' => $q]) ?>
 		</div>
+		<div data-list="threads">
 		<?php foreach ($threads as $t): $last->execute([$t['last_id']]); $l = $last->fetch();
-			$href = '?' . http_build_query(['p' => 'inbox', 'peer' => $t['sender'], 'd' => $t['device_id']] + array_filter($keep, 'strlen')); ?>
-		<a class="row-link <?= ($peer === $t['sender'] && ($cd === '' || $cd === $t['device_id'])) ? 'sel' : '' ?> <?= $t['unread'] ? 'unread' : '' ?>" href="<?= h($href) ?>" data-title="<?= h($t['sender']) ?>">
+			$href = '?' . http_build_query(['p' => 'inbox', 'peer' => $t['sender']] + array_filter($keep, 'strlen'));
+			$tag = $dev !== '' ? '' : ((int)$t['ndev'] > 1 ? '<span class="tag">' . icon('layers') . (int)$t['ndev'] . ' devices</span>' : dev_tag($t['dev1'])); ?>
+		<a class="row-link <?= $peer === $t['sender'] ? 'sel' : '' ?> <?= $t['unread'] ? 'unread' : '' ?>" href="<?= h($href) ?>" data-title="<?= h($t['sender']) ?>">
 			<?= avatar($t['sender']) ?>
-			<span class="row-main"><span class="row-title"><b><?= h($t['sender']) ?></b><?= $dev === '' ? dev_tag($t['device_id']) : '' ?></span><span class="snippet"><?= h(mb_strimwidth($l['body'] ?? '', 0, 70, '…')) ?></span></span>
+			<span class="row-main"><span class="row-title"><b><?= h($t['sender']) ?></b><?= $tag ?></span><span class="snippet"><?= h(mb_strimwidth($l['body'] ?? '', 0, 70, '…')) ?></span></span>
 			<span class="row-side"><time><?= h(local_time($l['received_at'] ?? null, 'd M')) ?></time><?php if ($t['unread']): ?><b class="badge"><?= (int)$t['unread'] ?></b><?php endif; ?></span>
 		</a>
 		<?php endforeach;
-		if (!$threads) echo $q !== '' ? '<p class="muted pad">Nothing matches “' . h($q) . '”.</p>' : empty_state('inbox', 'No messages yet', 'SMS your routers receive will appear here.'); ?>
+		if ($more) echo more_link(['p' => 'inbox', 'before' => end($threads)['last_id']] + array_filter($keep, 'strlen'), 'Load older conversations');
+		if (!$threads && !$before) echo $q !== '' ? '<p class="muted pad">Nothing matches “' . h($q) . '”.</p>' : empty_state('inbox', 'No messages yet', 'SMS your devices receive will appear here.'); ?>
+		</div>
 	</div>
 	<div class="conversation">
 	<?php if ($peer === '__new'): ?>
 		<div class="conv-new"><h2>New message</h2><?= compose_form('inbox') ?></div>
 	<?php elseif ($peer !== ''):
-		$st = db()->prepare('SELECT * FROM sg_messages WHERE sender = ?' . ($cd !== '' ? ' AND device_id = ?' : '') . ' ORDER BY id');
-		$st->execute($cd !== '' ? [$peer, $cd] : [$peer]);
+		/* newest PAGE_CONV items (received and sent together), older ones on demand */
+		$dw = $cd !== '' ? ' AND device_id = ?' : '';
+		$bw = $before_ts !== '' ? ' AND %s < ?' : '';
+		$a = $cd !== '' ? [$peer, $cd] : [$peer];
+		if ($before_ts !== '') $a[] = $before_ts;
+		$st = db()->prepare('SELECT * FROM sg_messages WHERE sender = ?' . $dw . sprintf($bw, 'received_at') . ' ORDER BY received_at DESC, id DESC LIMIT ' . (PAGE_CONV + 1));
+		$st->execute($a);
 		$msgs = $st->fetchAll();
-		$st = db()->prepare("SELECT * FROM sg_jobs WHERE type = 'sms' AND target = ?" . ($cd !== '' ? ' AND device_id = ?' : '') . ' ORDER BY id');
-		$st->execute($cd !== '' ? [$peer, $cd] : [$peer]);
+		$st = db()->prepare("SELECT * FROM sg_jobs WHERE type = 'sms' AND target = ?" . $dw . sprintf($bw, 'created_at') . ' ORDER BY created_at DESC, id DESC LIMIT ' . (PAGE_CONV + 1));
+		$st->execute($a);
 		$sent = $st->fetchAll();
 		$all = [];
 		foreach ($msgs as $m) $all[] = ['in', $m['received_at'], $m];
 		foreach ($sent as $j) $all[] = ['out', $j['created_at'], $j];
-		usort($all, function ($a, $b) { return strcmp($a[1], $b[1]); });
-		$reply_dev = $cd ?: (string)($msgs ? $msgs[count($msgs) - 1]['device_id'] : (default_device()['id'] ?? ''));
+		usort($all, function ($x, $y) { return strcmp($y[1], $x[1]); });
+		$older = count($all) > PAGE_CONV;
+		if ($older) {
+			/* cut at a time boundary, so items sharing that second all land on the same page */
+			$cut = $all[PAGE_CONV - 1][1];
+			$all = array_values(array_filter($all, function ($x) use ($cut) { return $x[1] >= $cut; }));
+		}
+		$all = array_reverse($all);
+		$devs_here = array_values(array_unique(array_map(function ($x) { return (string)$x[2]['device_id']; }, $all)));
+		$latest_in = null;
+		foreach ($all as $x) if ($x[0] === 'in') $latest_in = $x[2]['device_id'];
+		$reply_dev = $cd ?: (string)($latest_in ?? ($devs_here[count($devs_here) - 1] ?? (default_device()['id'] ?? '')));
+		$names = array_map(function ($id) { return dev_info()[$id]['name'] ?? $id; }, $devs_here);
 		?>
-		<div class="conv-head" data-peer="<?= h($peer) ?>" data-dev="<?= h($cd) ?>"><?= avatar($peer) ?><span class="row-main"><b><?= h($peer) ?></b><span class="muted"><?= count($all) ?> messages<?= multi_dev() && $reply_dev !== '' ? ', via ' . h(dev_names()[$reply_dev] ?? $reply_dev) : '' ?></span></span></div>
-		<div class="bubbles">
-		<?php $day = null; foreach ($all as [$dir, $ts, $m]):
+		<div class="conv-head" data-peer="<?= h($peer) ?>" data-dev="<?= h($cd) ?>"><?= avatar($peer) ?><span class="row-main"><b><?= h($peer) ?></b><span class="muted"><?= multi_dev() && $names ? 'On ' . h(implode(', ', $names)) : ($cd !== '' ? '' : 'Conversation') ?></span></span></div>
+		<div class="bubbles" data-list="bubbles">
+		<?php if ($older) echo more_link(['p' => 'inbox', 'peer' => $peer, 'before_ts' => $all[0][1]] + array_filter(['dev' => $dev, 'd' => $cd], 'strlen'), 'Load earlier messages', 'top');
+		$day = null; foreach ($all as [$dir, $ts, $m]):
 			$d = local_time($ts, 'd M Y'); if ($d !== $day) { echo '<div class="day">' . h($d) . '</div>'; $day = $d; } ?>
 			<div class="bubble <?= $dir ?>">
 				<div class="text"><?= nl2br(h($m['body'])) ?></div>
@@ -664,7 +723,7 @@ case 'inbox': {
 			</div>
 		<?php endforeach; ?>
 		</div>
-		<?php if (valid_number($peer)) echo '<div class="conv-compose">' . compose_form('inbox', $peer, $peer, $reply_dev) . '</div>';
+		<?php if (valid_number($peer)) echo '<div class="conv-compose">' . compose_form('inbox', $peer, $peer, $reply_dev, $cd) . '</div>';
 		else echo '<p class="muted pad center small">This sender uses a name, so it cannot receive replies.</p>'; ?>
 	<?php else: ?>
 		<?= empty_state('chat', 'Pick a conversation', 'Or start a new message with the pen button.') ?>
@@ -702,14 +761,20 @@ case 'ussd': {
 
 case 'jobs': {
 	$dev = (string)($_GET['dev'] ?? '');
-	if (!isset(dev_names()[$dev])) $dev = '';
+	$before = (int)($_GET['before'] ?? 0);
+	if (!isset(dev_info()[$dev])) $dev = '';
 	layout_start('jobs', 'Outbox');
-	$st = db()->prepare('SELECT * FROM sg_jobs' . ($dev !== '' ? ' WHERE device_id = ?' : '') . ' ORDER BY id DESC LIMIT 200');
-	$st->execute($dev !== '' ? [$dev] : []);
+	$w = []; $a = [];
+	if ($dev !== '') { $w[] = 'device_id = ?'; $a[] = $dev; }
+	if ($before > 0) { $w[] = 'id < ?'; $a[] = $before; }
+	$st = db()->prepare('SELECT * FROM sg_jobs' . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . ' ORDER BY id DESC LIMIT ' . (PAGE_LOG + 1));
+	$st->execute($a);
 	$rows = $st->fetchAll();
+	$more = count($rows) > PAGE_LOG;
+	$rows = array_slice($rows, 0, PAGE_LOG);
 	echo dev_filter('jobs', $dev);
 	?>
-	<section class="panel">
+	<section class="panel"><div data-list="jobs">
 	<?php foreach ($rows as $j): $r = json_decode((string)$j['result'], true); ?>
 		<div class="log-row">
 			<div class="log-top"><span class="kind"><?= icon($j['type'] === 'sms' ? 'send' : 'ussd') ?></span><b><?= h($j['target'] ?: $j['type']) ?></b><?= $dev === '' ? dev_tag($j['device_id']) : '' ?><?= job_pill($j['status'], $j['type']) ?><time><?= h(local_time($j['created_at'], 'd M, H:i')) ?></time></div>
@@ -718,8 +783,9 @@ case 'jobs': {
 			<div class="log-meta">#<?= (int)$j['id'] ?> from <?= h($j['source']) ?><?= $j['app_ref'] ? ', ref ' . h($j['app_ref']) : '' ?></div>
 		</div>
 	<?php endforeach;
-	if (!$rows) echo empty_state('outbox', 'Nothing sent yet', 'SMS and USSD you send from here, Telegram or the API are listed with their status.'); ?>
-	</section>
+	if ($more) echo more_link(['p' => 'jobs', 'before' => end($rows)['id']] + array_filter(['dev' => $dev], 'strlen'));
+	if (!$rows && !$before) echo empty_state('outbox', 'Nothing sent yet', 'SMS and USSD you send from here, Telegram or the API are listed with their status.'); ?>
+	</div></section>
 	<?php layout_end();
 	break;
 }
@@ -728,57 +794,86 @@ case 'devices': {
 	$devs = devices_all();
 	$edit = isset($_GET['edit']) ? device_get((string)$_GET['edit']) : null;
 	$adding = isset($_GET['add']) || !$devs;
-	layout_start('devices', $edit ? 'Edit router' : ($adding && $devs ? 'Add router' : 'Routers'), ($edit || ($adding && $devs)) ? '?p=devices' : '',
-		(!$edit && !$adding) ? '<a class="icon-btn" href="?p=devices&amp;add=1" data-title="Add router" aria-label="Add router">' . icon('plus') . '</a>' : '');
-	if ($edit || $adding): ?>
+	layout_start('devices', $edit ? 'Edit device' : ($adding ? 'Add device' : 'Devices'), ($edit || ($adding && $devs)) ? '?p=devices' : '',
+		(!$edit && !$adding) ? '<a class="icon-btn" href="?p=devices&amp;add=1" data-title="Add device" aria-label="Add device">' . icon('plus') . '</a>' : '');
+	if ($edit || $adding):
+		$type = $edit['type'] ?? 'router';
+		$api_url = $self_url . '/api.php'; ?>
+	<form method="post" class="device-form"><?= csrf_field() ?><input type="hidden" name="a" value="device_save">
 	<section class="panel narrow">
-		<ol class="steps">
-			<li>On the router open <b>Modem → SMS &amp; USSD → Settings → Server API</b>.</li>
-			<li>Set <b>Server API URL</b> to <button type="button" class="copy" data-copy="<?= h($self_url) ?>/api.php"><?= h($self_url) ?>/api.php<?= icon('copy') ?></button></li>
-			<li>Copy the router's <b>Device ID</b> and <b>Shared secret</b> here, then press <b>Test server</b> on the router.</li>
-		</ol>
-		<form method="post" class="form"><?= csrf_field() ?><input type="hidden" name="a" value="device_save">
-			<label class="field"><span>Device ID</span><input name="id" value="<?= h($edit['id'] ?? '') ?>" <?= $edit ? 'readonly' : '' ?> required pattern="[A-Za-z0-9._-]{3,64}" placeholder="lt500e-xxxxxxxxxxxx"></label>
-			<label class="field"><span>Name</span><input name="name" value="<?= h($edit['name'] ?? '') ?>" placeholder="Office router"></label>
-			<label class="field"><span>Shared secret</span><input name="secret" value="<?= h($edit['secret'] ?? '') ?>" required minlength="16" autocomplete="off"></label>
-			<label class="field"><span>Notes</span><textarea name="notes" rows="4" maxlength="4000" placeholder="SIM number, what this router is used for, recharge date…"><?= h($edit['notes'] ?? '') ?></textarea></label>
-			<label class="field"><span>How jobs reach the router</span><select name="mode">
-				<?php foreach (['pull' => 'Router fetches them (works everywhere)', 'push' => 'Server sends them (router needs a public IP)', 'both' => 'Server sends them, router also fetches'] as $k => $v): ?>
-				<option value="<?= $k ?>" <?= ($edit['mode'] ?? 'pull') === $k ? 'selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select></label>
-			<label class="field"><span>Router address for push</span><input name="push_url" value="<?= h($edit['push_url'] ?? '') ?>" placeholder="http://PUBLIC-IP:8765/cgi-bin/api"></label>
-			<button class="btn primary"><?= $edit ? 'Save changes' : 'Add router' ?></button>
-		</form>
+		<div class="panel-head"><h2>What kind of device is it?</h2></div>
+		<div class="type-grid" role="radiogroup" aria-label="Device type">
+		<?php foreach (DEV_TYPES as $k => [$ic, $label, $hint]): ?>
+			<label class="type-card"><input type="radio" name="type" value="<?= $k ?>" <?= $type === $k ? 'checked' : '' ?>>
+				<span class="type-ic"><?= icon($ic) ?></span><b><?= h($label) ?></b><span class="muted small"><?= h($hint) ?></span></label>
+		<?php endforeach; ?>
+		</div>
+		<div class="howto for-router">
+			<h3>Connect an OpenWrt router</h3>
+			<ol class="steps">
+				<li>Install the app on the router. Log in with SSH (PuTTY) and run:
+					<button type="button" class="copy block" data-copy="uclient-fetch -q -O - https://raw.githubusercontent.com/masudscloud/lt500e-smsgate/main/install.sh | sh">uclient-fetch -q -O - https://raw.githubusercontent.com/masudscloud/lt500e-smsgate/main/install.sh | sh<?= icon('copy') ?></button>
+					<a class="link small" href="https://github.com/masudscloud/lt500e-smsgate/blob/main/docs/install-router.md" target="_blank" rel="noopener">Step-by-step guide <?= icon('external') ?></a></li>
+				<li>In LuCI open <b>Modem → SMS &amp; USSD → Settings → Server API</b>, turn it on and set the URL to
+					<button type="button" class="copy" data-copy="<?= h($api_url) ?>"><?= h($api_url) ?><?= icon('copy') ?></button></li>
+				<li>Copy the router's <b>Device ID</b> and <b>Shared secret</b> into the boxes below, save here, then press <b>Test server</b> in LuCI.</li>
+			</ol>
+		</div>
+		<div class="howto for-app">
+			<h3>Connect a modem, phone or your own app</h3>
+			<ol class="steps">
+				<li>Your device app talks to <button type="button" class="copy" data-copy="<?= h($api_url) ?>"><?= h($api_url) ?><?= icon('copy') ?></button> with the device API.
+					<a class="link small" href="https://github.com/masudscloud/lt500e-smsgate/blob/main/docs/device-api.md" target="_blank" rel="noopener">Developer guide <?= icon('external') ?></a></li>
+				<li>Press <b>Generate</b> for the ID and the secret, save, and enter the same two values in the device app.</li>
+			</ol>
+		</div>
 	</section>
+	<section class="panel narrow">
+		<div class="form">
+			<label class="field"><span>Device ID</span><span class="input-row"><input name="id" value="<?= h($edit['id'] ?? '') ?>" <?= $edit ? 'readonly' : '' ?> required pattern="[A-Za-z0-9._\-]{3,64}" placeholder="lt500e-xxxxxxxxxxxx" autocomplete="off">
+				<?php if (!$edit): ?><button type="button" class="btn ghost" data-gen="id"><?= icon('dice') ?>Generate</button><?php endif; ?></span></label>
+			<label class="field"><span>Name</span><input name="name" value="<?= h($edit['name'] ?? '') ?>" placeholder="Office router, Shop phone…"></label>
+			<label class="field"><span>Shared secret, 16 characters or more</span><span class="input-row"><input name="secret" value="<?= h($edit['secret'] ?? '') ?>" required minlength="16" autocomplete="off">
+				<button type="button" class="btn ghost" data-gen="secret"><?= icon('dice') ?>Generate</button></span></label>
+			<label class="field"><span>Notes</span><textarea name="notes" rows="3" maxlength="4000" placeholder="SIM number, what this device is used for, recharge date…"><?= h($edit['notes'] ?? '') ?></textarea></label>
+			<label class="field"><span>How jobs reach the device</span><select name="mode">
+				<?php foreach (['pull' => 'Device fetches them (works everywhere)', 'push' => 'Server sends them (device needs a public address)', 'both' => 'Server sends them, device also fetches'] as $k => $v): ?>
+				<option value="<?= $k ?>" <?= ($edit['mode'] ?? 'pull') === $k ? 'selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select></label>
+			<label class="field"><span>Device address for push (only for "Server sends them")</span><input name="push_url" value="<?= h($edit['push_url'] ?? '') ?>" placeholder="http://PUBLIC-IP:8765/cgi-bin/api"></label>
+			<button class="btn primary"><?= $edit ? 'Save changes' : 'Add device' ?></button>
+		</div>
+	</section>
+	</form>
 	<?php else: ?>
 	<div class="grid-cards">
-	<?php foreach ($devs as $d): $st = json_decode((string)$d['status_json'], true) ?: []; $on = device_online($d); ?>
+	<?php foreach ($devs as $d): $st = json_decode((string)$d['status_json'], true) ?: []; $on = device_online($d); $t = $d['type'] ?? 'router'; ?>
 	<article class="card device <?= $on ? 'is-on' : 'is-off' ?>">
 		<header class="device-top">
-			<span class="dev-ic"><?= icon('router') ?></span>
-			<span class="row-main"><b><?= h($d['name'] ?: $d['id']) ?></b><span class="muted small"><?= h($d['id']) ?></span></span>
+			<span class="dev-ic"><?= icon(type_icon($t)) ?></span>
+			<span class="row-main"><b><?= h($d['name'] ?: $d['id']) ?></b><span class="muted small"><?= h(DEV_TYPES[$t][1] ?? 'Device') ?>, <?= h($d['id']) ?></span></span>
 			<span class="state"><span class="dot"></span><?= $on ? 'Online' : 'Offline' ?></span>
 		</header>
 		<div class="device-signal"><?= signal_bars(isset($st['quality']) ? (int)$st['quality'] : null) ?>
-			<span><b><?= isset($st['dbm']) ? h((string)$st['dbm']) . ' dBm' : 'No signal data' ?></b><span class="muted"><?= h(trim(($st['operator'] ?? '') . ' ' . ($st['tech'] ?? ''))) ?></span></span></div>
+			<span><b><?= isset($st['dbm']) ? h((string)$st['dbm']) . ' dBm' : 'No signal data yet' ?></b><span class="muted"><?= h(trim(($st['operator'] ?? '') . ' ' . ($st['tech'] ?? ''))) ?></span></span></div>
 		<dl class="kv">
 			<div><dt>Last check-in</dt><dd><?= h(ago($d['last_seen'])) ?></dd></div>
-			<div><dt>SIM storage</dt><dd><?= h((string)($st['storage_used'] ?? '?')) ?> of <?= h((string)($st['storage_total'] ?? '?')) ?></dd></div>
-			<div><dt>Jobs</dt><dd><?= h(['pull' => 'Router fetches', 'push' => 'Server sends', 'both' => 'Both'][$d['mode']] ?? $d['mode']) ?></dd></div>
+			<div><dt>SIM storage</dt><dd><?= isset($st['storage_total']) ? h((string)($st['storage_used'] ?? '?')) . ' of ' . h((string)$st['storage_total']) : '–' ?></dd></div>
+			<div><dt>Jobs</dt><dd><?= h(['pull' => 'Device fetches', 'push' => 'Server sends', 'both' => 'Both'][$d['mode']] ?? $d['mode']) ?></dd></div>
 			<div><dt>Version</dt><dd><?= h($d['version'] ?: '–') ?></dd></div>
 		</dl>
 		<form method="post" class="notes" data-autosave>
 			<?= csrf_field() ?><input type="hidden" name="a" value="device_notes"><input type="hidden" name="id" value="<?= h($d['id']) ?>">
 			<label><span class="notes-label"><?= icon('note') ?>Notes<em data-save-state></em></span>
-			<textarea name="notes" rows="3" maxlength="4000" placeholder="SIM number, what this router is used for, recharge date…"><?= h((string)($d['notes'] ?? '')) ?></textarea></label>
+			<textarea name="notes" rows="3" maxlength="4000" placeholder="SIM number, what this device is used for, recharge date…"><?= h((string)($d['notes'] ?? '')) ?></textarea></label>
 		</form>
 		<div class="actions">
-			<a class="btn small ghost" href="?p=devices&amp;edit=<?= urlencode($d['id']) ?>" data-title="Edit router"><?= icon('edit') ?>Edit</a>
+			<a class="btn small ghost" href="?p=devices&amp;edit=<?= urlencode($d['id']) ?>" data-title="Edit device"><?= icon('edit') ?>Edit</a>
 			<?php if ($d['push_url']): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="a" value="device_ping"><input type="hidden" name="id" value="<?= h($d['id']) ?>"><button class="btn small ghost"><?= icon('bolt') ?>Test push</button></form><?php endif; ?>
-			<?= confirm_form('device_delete', ['id' => $d['id']], icon('trash') . 'Remove', 'Remove this router? Its messages stay.', 'btn small ghost danger') ?>
+			<?= confirm_form('device_delete', ['id' => $d['id']], icon('trash') . 'Remove', 'Remove this device? Its messages stay.', 'btn small ghost danger') ?>
 		</div>
 	</article>
 	<?php endforeach; ?>
-	<a class="card add-card" href="?p=devices&amp;add=1" data-title="Add router"><span class="dev-ic"><?= icon('plus') ?></span><b>Add router</b><span class="muted small">Connect another LT500E</span></a>
+	<a class="card add-card" href="?p=devices&amp;add=1" data-title="Add device"><span class="dev-ic"><?= icon('plus') ?></span><b>Add device</b><span class="muted small">Router, modem, phone or server</span></a>
 	</div>
 	<?php endif;
 	layout_end();
@@ -790,54 +885,127 @@ case 'api': {
 	$new = $_SESSION['new_key'] ?? null; unset($_SESSION['new_key']);
 	$keys = db()->query('SELECT * FROM sg_api_keys ORDER BY id DESC')->fetchAll();
 	$base = $self_url . '/api.php';
+	if (!setting('webhook_secret'))
+		setting_set('webhook_secret', random_token(16));
+	$first = array_key_first(dev_info()) ?? 'lt500e-xxxxxxxxxxxx';
+	$job = ['id' => 42, 'device_id' => $first, 'type' => 'sms', 'target' => '+8801712345678', 'body' => 'Hello', 'status' => 'queued',
+		'result' => null, 'error' => null, 'source' => 'api', 'app_ref' => 'order-1001', 'created_at' => '2026-12-09 10:15:02', 'picked_at' => null, 'done_at' => null];
+	$j = function ($v) { return h(json_encode($v, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)); };
+	$endpoints = [
+		['POST', 'send', 'Send an SMS', 'Queues an SMS. The device sends it within a second or two and the job turns done or failed.', [
+			['action', 'yes', 'send'],
+			['to', 'yes', 'Phone number, e.g. +8801712345678'],
+			['text', 'yes', 'Message text, up to 2000 characters (long texts go out as several SMS)'],
+			['device', 'no', 'Device ID. Without it the first device is used.'],
+			['ref', 'no', 'Your own reference, returned with the job (max 64 characters)'],
+		], ['action' => 'send', 'to' => '+8801712345678', 'text' => 'Hello', 'device' => $first, 'ref' => 'order-1001'], ['ok' => true, 'job' => $job]],
+		['POST', 'ussd', 'Dial a USSD code', 'Queues a USSD request. Read the answer with "Job status". When result.session is 1 the network expects a reply: send it as another ussd job.', [
+			['action', 'yes', 'ussd'],
+			['code', 'yes', 'USSD code, e.g. *566#, or the menu option number when replying'],
+			['device', 'no', 'Device ID'],
+			['ref', 'no', 'Your own reference'],
+		], ['action' => 'ussd', 'code' => '*566#', 'device' => $first], ['ok' => true, 'job' => ['id' => 43, 'type' => 'ussd', 'target' => '*566#', 'status' => 'queued', '…' => '…']]],
+		['GET', 'job', 'Job status', 'Status of a job: queued → sent_to_device (or pushing) → done or failed.', [
+			['action', 'yes', 'job'],
+			['id', 'yes', 'Job id from send or ussd'],
+		], ['action' => 'job', 'id' => 43], ['ok' => true, 'job' => ['id' => 43, 'type' => 'ussd', 'status' => 'done', 'result' => ['text' => 'Your balance is Tk 54.20', 'session' => 0], '…' => '…']]],
+		['GET', 'messages', 'Received messages', 'Messages stored on the server. With since_id you get the ones after that id, oldest first, so you can poll for new ones; without it the newest.', [
+			['action', 'yes', 'messages'],
+			['since_id', 'no', 'Only messages with a larger id'],
+			['limit', 'no', '1 to 200, default 50'],
+		], ['action' => 'messages', 'since_id' => 120, 'limit' => 50], ['ok' => true, 'messages' => [['id' => 121, 'device_id' => $first, 'uid' => '9f2c4a1b', 'sender' => 'bKash',
+			'body' => 'You have received Tk 500.00 …', 'sms_time' => '2026-12-09T04:10:55Z', 'received_at' => '2026-12-09 04:10:57', 'partial' => 0, 'is_read' => 0]]]],
+		['GET', 'devices', 'Devices', 'Your devices with their last check-in and modem status.', [
+			['action', 'yes', 'devices'],
+		], ['action' => 'devices'], ['ok' => true, 'devices' => [['id' => $first, 'name' => 'Office router', 'type' => 'router', 'mode' => 'pull',
+			'last_seen' => '2026-12-09 04:11:02', 'version' => SG_VERSION, 'status' => ['operator' => 'Airtel', 'tech' => '4G', 'dbm' => -79, 'quality' => 68]]]]],
+	];
 	?>
 	<?php if ($new): ?><div class="notice ok"><b>Copy your new key now.</b> It is shown only once.<button type="button" class="copy" data-copy="<?= h($new) ?>"><?= h($new) ?><?= icon('copy') ?></button></div><?php endif; ?>
 	<div class="cols">
 	<section class="panel"><div class="panel-head"><h2>API keys</h2></div>
-		<p class="muted pad-x">Let your own apps and websites send SMS and USSD through your routers.</p>
+		<p class="muted pad-x">Let your own apps and websites send SMS and USSD through your devices.</p>
 		<form method="post" class="inline-form"><?= csrf_field() ?><input type="hidden" name="a" value="key_create"><input name="name" placeholder="Name, e.g. Shop website" aria-label="Key name"><button class="btn primary"><?= icon('plus') ?>Create key</button></form>
 		<?php foreach ($keys as $k): ?><div class="log-row flat"><div class="log-top"><span class="kind"><?= icon('key') ?></span><b><?= h($k['name']) ?></b><span class="muted small"><?= h($k['key_prefix']) ?>…, used <?= h(ago($k['last_used'])) ?></span>
 			<?= confirm_form('key_delete', ['id' => (int)$k['id']], 'Revoke', 'Revoke this key? Apps using it stop working.', 'btn small ghost danger') ?></div></div>
 		<?php endforeach; if (!$keys) echo '<p class="muted pad">No keys yet.</p>'; ?>
 	</section>
 	<section class="panel"><div class="panel-head"><h2>Webhook</h2></div>
-		<p class="muted pad-x">Each new SMS is sent as JSON to this address the moment it arrives.</p>
+		<p class="muted pad-x">Each new SMS is sent to this address the moment it arrives.</p>
 		<form method="post" class="form pad"><?= csrf_field() ?><input type="hidden" name="a" value="webhook_save">
 			<label class="field"><span>Address</span><input name="webhook_url" type="url" value="<?= h(setting('webhook_url', '')) ?>" placeholder="https://example.com/sms-hook"></label>
 			<div class="field"><span>Signing secret</span><button type="button" class="copy" data-copy="<?= h(setting('webhook_secret', '')) ?>"><?= h(setting('webhook_secret', '')) ?><?= icon('copy') ?></button></div>
-			<p class="muted small">Check <code>X-SMSGate-Signature</code> = HMAC-SHA256(secret, timestamp + "\n" + body).</p>
 			<button class="btn primary">Save webhook</button></form>
 	</section>
 	</div>
-	<section class="panel"><div class="panel-head"><h2>Examples</h2></div><div class="pad">
-	<p class="muted small">Send the key as <code>Authorization: Bearer KEY</code>. Add <code>device=ID</code> when you have more than one router.</p>
-<pre><code># send an SMS
-curl -H "Authorization: Bearer KEY" -d action=send --data-urlencode "to=+8801XXXXXXXXX" --data-urlencode "text=Hello" <?= h($base) ?>
 
-# dial USSD, then read the job for the answer
-curl -H "Authorization: Bearer KEY" -d action=ussd --data-urlencode "code=*566#" <?= h($base) ?>
-
-curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=job&amp;id=JOB_ID"
-
-# messages received after a given id
-curl -H "Authorization: Bearer KEY" "<?= h($base) ?>?action=messages&amp;since_id=0&amp;limit=50"</code></pre>
-	<p class="muted small">A job goes <code>queued</code> → <code>sent_to_device</code> (or <code>pushing</code>) → <code>done</code> or <code>failed</code>. A USSD answer is in <code>job.result.text</code>; <code>job.result.session = 1</code> means the network expects a reply.</p>
-	</div></section>
+	<h2 class="section-title">Reference</h2>
+	<section class="panel endpoint-base">
+		<dl class="spec">
+			<div><dt>URL</dt><dd><button type="button" class="copy" data-copy="<?= h($base) ?>"><?= h($base) ?><?= icon('copy') ?></button></dd></div>
+			<div><dt>Authentication</dt><dd>Header <code>Authorization: Bearer YOUR_KEY</code></dd></div>
+			<div><dt>Parameters</dt><dd>JSON body (<code>Content-Type: application/json</code>), form fields or query string</dd></div>
+			<div><dt>Answers</dt><dd>JSON with <code>"ok": true</code>, or <code>"ok": false</code> and <code>"error"</code> with HTTP 400, 401 or 404</dd></div>
+		</dl>
+	</section>
+	<?php foreach ($endpoints as $i => [$method, $action, $title, $desc, $params, $req, $res]):
+		$curl = $method === 'POST'
+			? "curl -X POST " . $base . " \\\n  -H \"Authorization: Bearer YOUR_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '" . json_encode($req, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "'"
+			: "curl \"" . $base . '?' . http_build_query($req) . "\" \\\n  -H \"Authorization: Bearer YOUR_KEY\""; ?>
+	<details class="panel endpoint"<?= $i === 0 ? ' open' : '' ?>>
+		<summary><span class="method <?= strtolower($method) ?>"><?= $method ?></span><b><?= h($title) ?></b><code class="muted">action=<?= h($action) ?></code><?= icon('chevron', 'chev') ?></summary>
+		<div class="endpoint-body">
+			<p class="muted"><?= h($desc) ?></p>
+			<table class="params"><thead><tr><th>Parameter</th><th>Required</th><th>Description</th></tr></thead><tbody>
+			<?php foreach ($params as [$n, $r, $d]): ?><tr><td><code><?= h($n) ?></code></td><td><?= $r === 'yes' ? '<span class="pill ok">Yes</span>' : '<span class="muted">No</span>' ?></td><td><?= h($d) ?></td></tr><?php endforeach; ?>
+			</tbody></table>
+			<div class="examples">
+				<div><div class="ex-head">Request <button type="button" class="copy mini" data-copy="<?= h($curl) ?>"><?= icon('copy') ?>Copy</button></div><pre><code><?= h($curl) ?></code></pre></div>
+				<div><div class="ex-head">Response</div><pre><code><?= $j($res) ?></code></pre></div>
+			</div>
+		</div>
+	</details>
+	<?php endforeach;
+	$hook = ['event' => 'sms.received', 'message' => ['id' => 121, 'device' => $first, 'uid' => '9f2c4a1b', 'sender' => 'bKash', 'text' => 'You have received Tk 500.00 …', 'sms_time' => '2026-12-09T04:10:55Z', 'partial' => false]];
+	$verify = "\$body = file_get_contents('php://input');\n\$ts   = \$_SERVER['HTTP_X_SMSGATE_TIMESTAMP'];\n\$sig  = hash_hmac('sha256', \$ts . \"\\n\" . \$body, 'SIGNING_SECRET');\nif (!hash_equals(\$sig, \$_SERVER['HTTP_X_SMSGATE_SIGNATURE']) || abs(time() - \$ts) > 300) {\n    http_response_code(401); exit;\n}\n\$sms = json_decode(\$body, true)['message'];"; ?>
+	<details class="panel endpoint">
+		<summary><span class="method post">POST</span><b>Webhook: new SMS</b><code class="muted">to your address</code><?= icon('chevron', 'chev') ?></summary>
+		<div class="endpoint-body">
+			<p class="muted">The server calls your address once per new SMS. Answer with any 2xx status.</p>
+			<table class="params"><thead><tr><th>Header</th><th></th><th>Value</th></tr></thead><tbody>
+				<tr><td><code>Content-Type</code></td><td></td><td>application/json</td></tr>
+				<tr><td><code>X-SMSGate-Timestamp</code></td><td></td><td>Unix time of the call</td></tr>
+				<tr><td><code>X-SMSGate-Signature</code></td><td></td><td>hex HMAC-SHA256 of timestamp + "\n" + body, keyed with the signing secret</td></tr>
+			</tbody></table>
+			<div class="examples">
+				<div><div class="ex-head">Body</div><pre><code><?= $j($hook) ?></code></pre></div>
+				<div><div class="ex-head">Checking it in PHP <button type="button" class="copy mini" data-copy="<?= h($verify) ?>"><?= icon('copy') ?>Copy</button></div><pre><code><?= h($verify) ?></code></pre></div>
+			</div>
+		</div>
+	</details>
+	<p class="about"><a href="https://github.com/masudscloud/lt500e-smsgate/blob/main/docs/device-api.md" target="_blank" rel="noopener">Building a device app? Read the device API guide.</a></p>
 	<?php layout_end();
 	break;
 }
 
 case 'events': {
+	$before = (int)($_GET['before'] ?? 0);
 	layout_start('events', 'Activity', '', confirm_form('events_clear', [], icon('trash'), 'Clear the activity log?', 'icon-btn'));
-	$rows = db()->query('SELECT * FROM sg_events ORDER BY id DESC LIMIT 300')->fetchAll();
+	$st = db()->prepare('SELECT * FROM sg_events' . ($before > 0 ? ' WHERE id < ?' : '') . ' ORDER BY id DESC LIMIT ' . (PAGE_LOG + 1));
+	$st->execute($before > 0 ? [$before] : []);
+	$rows = $st->fetchAll();
+	$more = count($rows) > PAGE_LOG;
+	$rows = array_slice($rows, 0, PAGE_LOG);
 	?>
-	<section class="panel">
+	<section class="panel"><div data-list="events">
 	<?php $day = null; foreach ($rows as $e):
 		$d = local_time($e['created_at'], 'd M Y'); if ($d !== $day) { echo '<div class="day">' . h($d) . '</div>'; $day = $d; } ?>
-		<div class="log-row flat"><div class="log-top"><span class="pill"><?= h($e['type']) ?></span><?= $e['device_id'] ? (multi_dev() ? dev_tag($e['device_id']) : '<span class="muted small">' . h((string)$e['device_id']) . '</span>') : '' ?><time><?= h(local_time($e['created_at'], 'H:i:s')) ?></time></div>
+		<div class="log-row flat"><div class="log-top"><span class="pill"><?= h($e['type']) ?></span><?= $e['device_id'] ? (isset(dev_info()[$e['device_id']]) ? dev_tag($e['device_id'], true) : '<span class="muted small">' . h((string)$e['device_id']) . '</span>') : '' ?><time><?= h(local_time($e['created_at'], 'H:i:s')) ?></time></div>
 		<div class="log-text small muted"><?= h($e['data']) ?></div></div>
-	<?php endforeach; if (!$rows) echo empty_state('activity', 'Nothing logged yet', 'Router check-ins, forwarded messages and errors are listed here.'); ?>
-	</section>
+	<?php endforeach;
+	if ($more) echo more_link(['p' => 'events', 'before' => end($rows)['id']]);
+	if (!$rows && !$before) echo empty_state('activity', 'Nothing logged yet', 'Device check-ins, forwarded messages and errors are listed here.'); ?>
+	</div></section>
 	<?php layout_end();
 	break;
 }

@@ -252,6 +252,12 @@ function jobs_loop() {
 /* main loops                                                          */
 /* ------------------------------------------------------------------ */
 
+const HEARTBEAT = 60;
+
+function beat_needed(C) {
+	return C.server.enabled && !!C.server.url && (!C.server.jobs || C.server.mode == 'push');
+}
+
 function set_urc_port(C, port) {
 	let r = sg.at(C, sprintf('AT+QURCCFG="urcport","%s"', port));
 	return r.ok && !length(filter(r.lines, (l) => match(l, /ERROR/)));
@@ -267,7 +273,7 @@ function main_loop(once) {
 	}
 	sg.event('service', `SMS gateway ${sg.VERSION} started`);
 
-	let st = load_state(), last_err = null, last_urc_check = time();
+	let st = load_state(), last_err = null, last_urc_check = time(), last_beat = 0;
 
 	while (true) {
 		let C = sg.config();
@@ -288,6 +294,16 @@ function main_loop(once) {
 				/* the "jobs" process polls the server; a one-shot run does it inline */
 				if (once && C.server.enabled && C.server.jobs && C.server.mode != 'push')
 					pull_jobs(C, 0);
+				/* without job polling the server would not hear from the router
+				 * between messages and show it offline: report in every minute */
+				if (!once && beat_needed(C) && time() - last_beat >= HEARTBEAT) {
+					last_beat = time();
+					if (!cached_status || time() - cached_at > 120) {
+						try { cached_status = sg.modem_status(C); } catch (e) { cached_status = { ok: false }; }
+						cached_at = time();
+					}
+					srv.heartbeat(C, cached_status);
+				}
 				last_err = null;
 			}
 			catch (e) {
@@ -304,6 +320,8 @@ function main_loop(once) {
 		/* sleep until the next check, or until "smsgated urc" reports a new SMS */
 		let wait = !C.enabled ? 30 : !C.instant_sms ? C.poll_interval
 			: (C.safety_interval > 0 ? C.safety_interval : 86400);
+		if (C.enabled && beat_needed(C))
+			wait = min(wait, HEARTBEAT);
 		let until = time() + wait;
 		while (time() < until) {
 			if (fs.stat(KICK)) {

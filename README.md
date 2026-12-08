@@ -1,6 +1,6 @@
 # SMS Gateway for OpenWrt
 
-SMS and USSD control for OpenWrt routers with a built-in LTE modem, written for the **Cudy LT500E** (Quectel EC200A) running [OpenWrt for Cudy LT500E](https://github.com/masudscloud/OpenWRT-for-Cudy-LT500E). Includes a LuCI app on the router, a PHP/MySQL server you host yourself, and an optional Telegram bot.
+SMS and USSD control for OpenWrt routers with a built-in LTE modem, written for the **Cudy LT500E** (Quectel EC200A) running [OpenWrt for Cudy LT500E](https://github.com/masudscloud/OpenWRT-for-Cudy-LT500E). Includes a LuCI app on the router, a PHP/MySQL server you host yourself, and an optional Telegram bot. The router app runs on any OpenWrt 24.10+ router with an AT-command modem (e.g. Cudy LT400E), and other devices (USB modems, phones, servers) can connect to the same server through the [device API](docs/device-api.md).
 
 Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudscloud))
 
@@ -34,22 +34,25 @@ Author and maintainer: **Masud Rana** ([@masudscloud](https://github.com/masudsc
 **Server dashboard** (PHP 7.4+, MySQL/MariaDB), installable as an app on phones and desktops
 - Messages, compose, USSD console, outbox with job status, router status. Pages switch without reloading, and on phones the main sections sit in a bottom bar.
 - Feels instant: a tap shows the page from memory (or a loading skeleton the first time) and the fresh copy is swapped in quietly. The main pages are loaded ahead, and replies and deletions show up before the server answers.
-- Several routers: messages and the outbox can be filtered by router, each conversation belongs to the router it came in on, and replies go out through that router. Each router has a notes box (SIM number, what it is used for).
+- Several devices (router, modem, phone, server or other, chosen with its type when you add it): messages and the outbox can be filtered by device. Without a filter, a sender that wrote to several SIMs is one conversation; each message shows the device it came in on or went out from, and you pick the device a reply goes out through. Each device has a notes box (SIM number, what it is used for).
+- Long lists load in pages as you scroll (conversations, messages in a conversation, outbox, activity).
 - Light and dark theme. Works over HTTPS as an installable app ("Install app" in Settings, or the browser's install button).
 - API keys for your own apps, and a signed webhook for every new SMS.
 - Security: hashed password and API keys, CSRF tokens, signed router requests with replay protection, sign-in lockout after 8 failed attempts per address (15 minutes), and strict browser headers (Content-Security-Policy, HSTS on HTTPS, no framing).
 
 ## Install on the router
 
-Run on the router (SSH):
+Log in to the router with SSH and run:
 ```sh
-apk update
-uclient-fetch -O /tmp/luci-app-smsgate.apk https://github.com/masudscloud/lt500e-smsgate/releases/latest/download/luci-app-smsgate.apk
-apk add --allow-untrusted /tmp/luci-app-smsgate.apk
+uclient-fetch -q -O - https://raw.githubusercontent.com/masudscloud/lt500e-smsgate/main/install.sh | sh
 ```
-The dependencies (`sms-tool`, `curl`, ucode modules) come from the OpenWrt package feeds. Then open **LuCI → Modem → SMS & USSD** (log out and in once if the menu is missing). The modem AT port defaults to `/dev/ttyUSB1` (EC200A).
+It installs the right package for your OpenWrt (`apk` on 25.x/snapshot, `opkg` on 24.10) with its dependencies, finds the modem's AT port and starts the service. Then open **LuCI → Modem → SMS & USSD** (log out and in once if the menu is missing).
 
-To update later, run `smsgate-update` on the router.
+Step-by-step guide, manual install and troubleshooting: [docs/install-router.md](docs/install-router.md). To update later, run `smsgate-update` on the router.
+
+## Your own devices
+
+Anything that can receive and send SMS can deliver to the server with a few signed JSON requests: upload received SMS, take send/USSD jobs, report results. The protocol, with examples, is in [docs/device-api.md](docs/device-api.md); [`tools/sample-device.py`](tools/sample-device.py) is a working client.
 
 ## Server
 
@@ -65,7 +68,7 @@ Requirements: PHP 7.4 or newer with `pdo_mysql` and `curl`, and MySQL or MariaDB
 3. Copy `config.sample.php` to `config.php` and enter the database details. The tables are created automatically.
 4. Open `https://example.com/smsgate/` and create your admin account.
 5. In LuCI go to **Settings → Server API**. Enable it, enter `https://example.com/smsgate/api.php` and press *Generate new secret*. Then **Save & Apply**.
-6. On the dashboard go to **Routers** and add the router with the same *Device ID* and *Shared secret*. Back in LuCI, *Test server* should report success.
+6. On the dashboard go to **Devices → Add device**, choose **Router** and add the router with the same *Device ID* and *Shared secret*. Back in LuCI, *Test server* should report success.
 
 On Apache the included `.htaccess` protects `config.php` and `lib/`. On nginx add:
 ```nginx

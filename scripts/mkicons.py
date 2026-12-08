@@ -14,6 +14,9 @@ MAP = {
     'note': 'notebook-pen', 'signal': 'signal', 'mail': 'mail', 'clock': 'clock',
     'in': 'arrow-down-left', 'phone': 'smartphone', 'tower': 'radio-tower',
     'chevron': 'chevron-right', 'info': 'info', 'filter': 'list-filter',
+    'usb': 'usb', 'server': 'server', 'box': 'box', 'layers': 'layers', 'book': 'book-open',
+    'external': 'external-link', 'dice': 'dices', 'webhook': 'webhook', 'terminal': 'terminal',
+    'code': 'code-xml', 'up': 'chevrons-up',
 }
 src = sys.argv[1]
 out = ['<?php', '/* Icons from Lucide (https://lucide.dev), ISC licence - see assets/LICENSE-lucide.txt.',

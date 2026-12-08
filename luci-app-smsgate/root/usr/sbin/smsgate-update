@@ -3,12 +3,21 @@
 # Copyright (C) 2026 Masud Rana
 # SPDX-License-Identifier: GPL-2.0-only
 
-URL=https://github.com/masudscloud/lt500e-smsgate/releases/latest/download/luci-app-smsgate.apk
-TMP=/tmp/luci-app-smsgate.apk
+REL=https://github.com/masudscloud/lt500e-smsgate/releases/latest/download
+
+if command -v apk >/dev/null 2>&1; then
+	PKG=luci-app-smsgate.apk
+else
+	PKG=luci-app-smsgate.ipk
+fi
 
 echo "Downloading the latest release..."
-uclient-fetch -q -O "$TMP" "$URL" || { echo "Download failed - is the router online?"; rm -f "$TMP"; exit 1; }
-apk add --allow-untrusted "$TMP" || { rm -f "$TMP"; exit 1; }
-rm -f "$TMP"
+uclient-fetch -q -O "/tmp/$PKG" "$REL/$PKG" || { echo "Download failed - is the router online?"; rm -f "/tmp/$PKG"; exit 1; }
+if [ "$PKG" = luci-app-smsgate.apk ]; then
+	apk add --allow-untrusted "/tmp/$PKG" || { rm -f "/tmp/$PKG"; exit 1; }
+else
+	opkg install --force-reinstall "/tmp/$PKG" || { rm -f "/tmp/$PKG"; exit 1; }
+fi
+rm -f "/tmp/$PKG"
 service smsgate restart
 echo "SMS Gateway $(ucode -e "import { VERSION } from 'smsgate.common'; print(VERSION)") is installed."

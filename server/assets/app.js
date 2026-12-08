@@ -356,6 +356,57 @@
 		});
 	}
 
+	/* ---------- paged lists: "Load more" fills in place when it comes into view ---------- */
+	async function loadMore(a) {
+		if (a.classList.contains('loading')) return;
+		a.classList.add('loading');
+		const list = a.closest('[data-list]');
+		try {
+			const p = await fetchPage(a.href, true);
+			const doc = new DOMParser().parseFromString(`<div>${p.view}</div>`, 'text/html');
+			const fresh = $(`[data-list="${list.dataset.list}"]`, doc);
+			if (!fresh) throw new Error('no list');
+			const nodes = Array.from(fresh.childNodes);
+			dirty = true;
+			if (a.classList.contains('top')) {                       // older messages go above
+				const h = list.scrollHeight, top = list.scrollTop;
+				a.remove();
+				const firstDay = $('.day', list), lastNewDay = $$('.day', fresh).pop();
+				if (firstDay && lastNewDay && firstDay.textContent === lastNewDay.textContent) firstDay.remove();
+				list.prepend(...nodes);
+				list.scrollTop = top + (list.scrollHeight - h);
+			} else {
+				const lastDay = $$('.day', list).pop(), firstNewDay = $('.day', fresh);
+				if (lastDay && firstNewDay && lastDay.textContent === firstNewDay.textContent) firstNewDay.remove();
+				a.replaceWith(...Array.from(fresh.childNodes));
+			}
+			init(list, true);
+		} catch (e) {
+			a.classList.remove('loading');
+			toast('Could not load more. Tap to try again.', 'err');
+		}
+	}
+	const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => {
+		if (e.isIntersecting) { io.unobserve(e.target); loadMore(e.target); }
+	}), { rootMargin: '300px 0px' }) : null;
+	document.addEventListener('click', (e) => {
+		const a = e.target.closest('a[data-more]');
+		if (!a || !inApp) return;
+		e.preventDefault(); e.stopImmediatePropagation();
+		loadMore(a);
+	}, true);
+
+	/* ---------- generated ids and secrets ---------- */
+	const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
+	document.addEventListener('click', (e) => {
+		const b = e.target.closest('[data-gen]');
+		if (!b) return;
+		const input = $('input', b.closest('.input-row'));
+		const type = $('input[name=type]:checked')?.value || 'device';
+		input.value = b.dataset.gen === 'id' ? `${type}-${hex(4)}` : hex(20);
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+
 	/* ---------- More sheet ---------- */
 	function closeSheet() { $$('.sheet').forEach((s) => (s.hidden = true)); }
 	document.addEventListener('click', (e) => {
@@ -431,8 +482,13 @@
 	}
 
 	/* ---------- per-page setup, run after every swap ---------- */
-	function init(root) {
+	function init(root, partial) {
 		$$('.flash', root).forEach((f) => { toast(f.textContent, f.dataset.kind); f.remove(); });
+		if (io) $$('a[data-more]', root).forEach((a) => {
+			/* older messages load on tap; lists further down load on their own */
+			if (!a.classList.contains('top')) io.observe(a);
+		});
+		if (partial) return;
 
 		$$('form[data-counter]', root).forEach((f) => {
 			const ta = $('textarea', f), out = $('.counter', f);

@@ -257,7 +257,7 @@ return view.extend({
 		};
 
 		o = s.taboption('server', form.Flag, 'jobs', _('Allow sending through the server'),
-			_('Lets your server (dashboard and API) send SMS and run USSD codes through this router. Incoming SMS are forwarded either way.'));
+			_('Lets your server (dashboard and API) send SMS and run USSD codes through this router. Incoming SMS are forwarded either way. When this is off, the router still reports in once a minute with its signal, so the dashboard shows it online.'));
 		o.ucisection = 'server';
 		o.default = '1';
 		o.rmempty = false;

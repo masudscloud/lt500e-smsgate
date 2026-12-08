@@ -4,8 +4,8 @@
  * Copyright (C) 2026 Masud Rana
  * SPDX-License-Identifier: GPL-2.0-only
  *
- * 1) Router API  (HMAC signed: X-Device-Id, X-Timestamp, X-Signature)
- *    actions: ping, inbound, poll, result, event
+ * 1) Device API  (HMAC signed: X-Device-Id, X-Timestamp, X-Signature)
+ *    actions: ping, inbound, poll, result, event - see docs/device-api.md
  *
  * 2) App API     (Authorization: Bearer <api key>)
  *    actions: send, ussd, job, messages, devices
@@ -58,6 +58,11 @@ function router_api(): void
 
 	db()->prepare('UPDATE sg_devices SET last_seen = ?, last_ip = ?, version = ? WHERE id = ?')
 		->execute([now_utc(), $_SERVER['REMOTE_ADDR'] ?? null, $req['device']['version'] ?? null, $id]);
+
+	// any request may carry the device status (signal, operator, storage...)
+	if (isset($req['status']) && is_array($req['status']) && ($req['action'] ?? '') !== 'poll')
+		db()->prepare('UPDATE sg_devices SET status_json = ? WHERE id = ?')
+			->execute([json_encode($req['status'], JSON_UNESCAPED_UNICODE), $id]);
 
 	switch ($req['action'] ?? '') {
 	case 'ping':
@@ -262,8 +267,9 @@ function app_api(): void
 	case 'messages': {
 		$since = (int)param('since_id', 0);
 		$limit = max(1, min(200, (int)param('limit', 50)));
+		// after since_id: oldest first, so a client can keep polling; otherwise the newest
 		$st = db()->prepare("SELECT id, device_id, uid, sender, body, sms_time, received_at, partial, is_read
-			FROM sg_messages WHERE id > ? ORDER BY id DESC LIMIT $limit");
+			FROM sg_messages WHERE id > ? ORDER BY id " . ($since > 0 ? 'ASC' : 'DESC') . " LIMIT $limit");
 		$st->execute([$since]);
 		json_out(200, ['ok' => true, 'messages' => $st->fetchAll()]);
 	}
@@ -271,7 +277,7 @@ function app_api(): void
 		$out = [];
 		foreach (devices_all() as $d)
 			$out[] = [
-				'id' => $d['id'], 'name' => $d['name'], 'mode' => $d['mode'],
+				'id' => $d['id'], 'name' => $d['name'], 'type' => $d['type'] ?? 'router', 'mode' => $d['mode'],
 				'last_seen' => $d['last_seen'], 'version' => $d['version'],
 				'status' => json_decode((string)$d['status_json'], true),
 			];

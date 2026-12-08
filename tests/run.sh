@@ -150,6 +150,19 @@ check "USSD closed without text reported" "U '*000#' | grep -q 'without a reply'
 kill $UP $MP 2>/dev/null; wait $UP $MP 2>/dev/null
 unset MOCK_URC
 
+echo "8. router reports in while job polling is off"
+reset_env
+SMSGATE_CONFIG=$TESTS/server_config.php php seed_server.php pull >/dev/null
+py "
+import json; p='$T/uci.json'; d=json.load(open(p)); s=d['smsgate']
+s['server'].update(enabled='1', url='$B/api.php', mode='pull', jobs='0')
+json.dump(d, open(p, 'w'))"
+$UCODE $ROOT/usr/sbin/smsgated main >$T/main.log 2>&1 & MP=$!
+sleep 3
+kill $MP 2>/dev/null; wait $MP 2>/dev/null
+SEEN=$(SMSGATE_CONFIG=$TESTS/server_config.php php -r 'require "../server/lib/bootstrap.php"; $d = device_get("lt500e-test"); echo ($d["last_seen"] ? "seen" : "never"), " ", $d["status_json"];')
+check "device marked as seen with its modem status" "echo '$SEEN' | grep -q '^seen .*operator'"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ $FAIL = 0 ]

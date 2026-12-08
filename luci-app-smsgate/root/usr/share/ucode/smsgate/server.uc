@@ -105,6 +105,13 @@ export function test(C) {
 	return post(C, { action: 'ping' });
 }
 
+/* "still here" message with the modem status, for when no job polling runs */
+export function heartbeat(C, status) {
+	let r = post(C, { action: 'ping', status }, 20);
+	note(r.ok, r.error);
+	return r;
+}
+
 /* run one job from the server; returns a result record */
 export function run_job(C, job) {
 	let res;
