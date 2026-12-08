@@ -69,6 +69,7 @@
 		const headers = { 'X-SPA': '1' };
 		if (prefetch) headers['X-Prefetch'] = '1';
 		const p = fetch(k, { credentials: 'same-origin', headers }).then(async (r) => {
+			if (r.status >= 500) throw new Error('server error ' + r.status);
 			const html = await r.text();
 			const doc = new DOMParser().parseFromString(html, 'text/html');
 			const view = $('#view', doc);
@@ -268,6 +269,7 @@
 		try {
 			const r = await fetch(f.action || location.href, { method: 'POST', body: new FormData(f), credentials: 'same-origin', headers: { 'X-SPA': '1' } });
 			cache.clear();
+			if (r.status >= 500) { toast(`The server could not save this (error ${r.status}). Check the PHP error log.`, 'err'); return; }
 			const ctype = r.headers.get('content-type') || '';
 			if (ctype.includes('application/json')) {
 				const d = await r.json();
@@ -294,7 +296,7 @@
 	async function postAjax(f, data) {
 		const fd = data || new FormData(f); fd.set('ajax', '1');
 		const r = await fetch(f.action || location.href, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-SPA': '1' } });
-		const d = await r.json().catch(() => ({ ok: false, error: 'Unexpected answer from the server' }));
+		const d = await r.json().catch(() => ({ ok: false, error: r.status >= 500 ? `server error ${r.status}` : 'Unexpected answer from the server' }));
 		cache.clear();
 		if (!d.ok) throw new Error(d.error || 'Not sent');
 		return d;

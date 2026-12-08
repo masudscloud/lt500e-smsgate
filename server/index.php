@@ -14,6 +14,16 @@ require __DIR__ . '/lib/icons.php';
 $SPA = isset($_SERVER['HTTP_X_SPA']);
 $PREFETCH = isset($_SERVER['HTTP_X_PREFETCH']);
 
+/* the kinds of device that can deliver SMS to this server */
+const DEV_TYPES = [
+	'router' => ['router', 'Router', 'OpenWrt router with a 4G modem'],
+	'modem'  => ['usb', 'Modem', 'USB or serial modem on a computer'],
+	'phone'  => ['phone', 'Phone', 'Android phone running an SMS app'],
+	'server' => ['server', 'Server', 'Another server or SMS gateway'],
+	'other'  => ['box', 'Other', 'Anything that speaks the device API'],
+];
+
+
 session_name('smsgate');
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
 session_start();
@@ -341,15 +351,6 @@ function unread_count(): int
 		$n = (int)db()->query('SELECT COUNT(*) FROM sg_messages WHERE is_read = 0')->fetchColumn();
 	return $n;
 }
-
-/* the kinds of device that can deliver SMS to this server */
-const DEV_TYPES = [
-	'router' => ['router', 'Router', 'OpenWrt router with a 4G modem'],
-	'modem'  => ['usb', 'Modem', 'USB or serial modem on a computer'],
-	'phone'  => ['phone', 'Phone', 'Android phone running an SMS app'],
-	'server' => ['server', 'Server', 'Another server or SMS gateway'],
-	'other'  => ['box', 'Other', 'Anything that speaks the device API'],
-];
 
 function type_icon(?string $type): string
 {

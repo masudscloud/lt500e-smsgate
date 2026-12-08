@@ -19,7 +19,7 @@ trap cleanup EXIT
 
 reset_env
 mkdir -p $T
-PHP_CLI_SERVER_WORKERS=4 SMSGATE_CONFIG=$TESTS/server_config.php php -S 127.0.0.1:8099 -t ../server >$T/php.log 2>&1 & PIDS+=($!)
+PHP_CLI_SERVER_WORKERS=4 SMSGATE_CONFIG=$TESTS/server_config.php php -S 127.0.0.1:8099 -t ../server >/tmp/smsgate-php.log 2>&1 & PIDS+=($!)
 php -S 127.0.0.1:8098 tgmock/router.php >$T/tg-php.log 2>&1 & PIDS+=($!)
 sleep 1
 
@@ -162,6 +162,36 @@ sleep 3
 kill $MP 2>/dev/null; wait $MP 2>/dev/null
 SEEN=$(SMSGATE_CONFIG=$TESTS/server_config.php php -r 'require "../server/lib/bootstrap.php"; $d = device_get("lt500e-test"); echo ($d["last_seen"] ? "seen" : "never"), " ", $d["status_json"];')
 check "device marked as seen with its modem status" "echo '$SEEN' | grep -q '^seen .*operator'"
+
+echo "9. dashboard: every page opens and every form saves"
+CJ=$T/cookies
+D() { curl -s -b $CJ -c $CJ "$@"; }
+TOKEN() { D "$B/?p=$1" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -n1; }
+P() { local tok; tok=$(TOKEN settings); D -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$tok" "$@" "$B/"; }
+TOK=$(D "$B/" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -n1)
+if D "$B/" | grep -q 'Set up your gateway'; then
+  D -o /dev/null -d "csrf=$TOK&user=admin&pass=longpassword1" "$B/"
+else
+  SMSGATE_CONFIG=$TESTS/server_config.php php -r 'require "../server/lib/bootstrap.php"; setting_set("admin_user","admin"); setting_set("admin_pass", password_hash("longpassword1", PASSWORD_DEFAULT));'
+  D -o /dev/null -d "csrf=$TOK&user=admin&pass=longpassword1" "$B/"
+fi
+check "signed in" "D '$B/?p=dashboard' | grep -q 'data-nav=\"inbox\"'"
+check "add a device (type modem)" '[ "$(P -d a=device_save -d id=modem-test1 -d name=USB -d secret=0123456789abcdef0 -d type=modem -d mode=pull -d notes=SIM1)" = 302 ] && D "$B/?p=devices" | grep -q "USB or serial\|Modem, modem-test1"'
+check "edit the device" '[ "$(P -d a=device_save -d id=modem-test1 -d name=USB2 -d secret=0123456789abcdef0 -d type=phone -d mode=pull)" = 302 ] && D "$B/?p=devices" | grep -q USB2'
+check "notes save (ajax)" "[ \"\$(P -d a=device_notes -d id=modem-test1 -d notes=hello -d ajax=1)\" = 200 ]"
+check "send from the dashboard" '[ "$(P -d a=send -d to=+8801700000001 -d text=hi -d device=modem-test1)" = 302 ]'
+check "send from a conversation (ajax)" '[ "$(P -d a=send -d to=+8801700000001 -d text=hi2 -d device=modem-test1 -d peer=+8801700000001 -d ajax=1)" = 200 ]'
+check "dial USSD" '[ "$(P -d a=ussd -d code=*121# -d device=modem-test1)" = 200 ]'
+check "mark read" '[ "$(P -d a=read_peer -d peer=+8801700000001)" = 200 ]'
+check "API key, webhook, shortcuts, events" '[ "$(P -d a=key_create -d name=k)" = 302 ] && [ "$(P -d a=webhook_save -d webhook_url=)" = 302 ] && [ "$(P -d a=presets -d presets=*121#)" = 302 ] && [ "$(P -d a=events_clear)" = 302 ]'
+check "remove the device" '[ "$(P -d a=device_delete -d id=modem-test1)" = 302 ]'
+BADP=""
+for pg in dashboard inbox "inbox&peer=%2B8801700000001" "inbox&peer=__new" "inbox&before=999" ussd jobs "jobs&before=999" devices "devices&add=1" api events settings; do
+  c=$(D -o /dev/null -w '%{http_code}' "$B/?p=$pg"); [ "$c" = 200 ] || BADP="$BADP $pg:$c"
+  c=$(D -o /dev/null -w '%{http_code}' -H 'X-SPA: 1' "$B/?p=$pg"); [ "$c" = 200 ] || BADP="$BADP spa-$pg:$c"
+done
+check "all pages open (full and in-app)${BADP:+ -$BADP}" '[ -z "$BADP" ]'
+check "no PHP errors in the server log" "! grep -q 'PHP Fatal\|PHP Warning' /tmp/smsgate-php.log"
 
 echo
 echo "$PASS passed, $FAIL failed"
